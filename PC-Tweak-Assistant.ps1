@@ -591,6 +591,121 @@ function Get-InstalledApps {
   } catch { }
   return @($results | Sort-Object Name,Type)
 }
+function New-AppPlaceholder([string]$Name) {
+  $image=New-Object System.Drawing.Bitmap(36,36);$graphics=[System.Drawing.Graphics]::FromImage($image)
+  try {
+    $graphics.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $seed=$Name.GetHashCode() -band 0x7fffffff;$color=[System.Drawing.Color]::FromArgb(255,(55+($seed -band 63)),(100+(($seed -shr 3) -band 63)),(165+(($seed -shr 7) -band 63)))
+    $backgroundBrush=New-Object System.Drawing.SolidBrush($color);$graphics.FillEllipse($backgroundBrush,0,0,35,35);$backgroundBrush.Dispose()
+    $letters=($Name -replace '[^A-Za-z0-9]','').ToUpperInvariant();if($letters.Length -gt 2){$letters=$letters.Substring(0,2)};if(-not $letters){$letters='APP'}
+    $font=New-Object System.Drawing.Font('Segoe UI Semibold',10,[System.Drawing.FontStyle]::Bold);$brush=New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
+    $graphics.DrawString($letters,$font,$brush,(New-Object System.Drawing.RectangleF(1,8,34,20)))
+    $font.Dispose();$brush.Dispose()
+  } finally { $graphics.Dispose() }
+  return $image
+}
+function Request-AppIcon($App,$Tile) {
+  $cacheDir=Join-Path $script:StateDir 'AppIcons'
+  try { New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null } catch { return }
+  $md5=[Security.Cryptography.MD5]::Create();$hash=[BitConverter]::ToString($md5.ComputeHash([Text.Encoding]::UTF8.GetBytes([string]$App.Key))).Replace('-','');$md5.Dispose()
+  $cacheFile=Join-Path $cacheDir ($hash+'.bin')
+  if(Test-Path -LiteralPath $cacheFile) {
+    try { $stream=[IO.File]::OpenRead($cacheFile);$source=[Drawing.Image]::FromStream($stream);$copy=New-Object Drawing.Bitmap($source);$source.Dispose();$stream.Dispose();if(-not $Tile.IsDisposed){$old=$Tile.Image;$Tile.Image=$copy;if($old){$old.Dispose()}};return } catch { }
+  }
+  if($script:RequestedIcons.ContainsKey([string]$App.Key)){return}
+  $script:RequestedIcons[[string]$App.Key]=$true
+  try {
+    if(-not $App.Website){return};$site=[Uri]$App.Website;if($site.Scheme -ne 'https' -or -not $site.Host){return};$uri=[Uri]::new(('https://{0}/favicon.ico' -f $site.Host))
+    [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
+    $client=New-Object System.Net.WebClient;$tileRef=$Tile;$cacheRef=$cacheFile
+    $handler={
+      param($sender,$eventArgs)
+      try {
+        if($eventArgs.Error -or $eventArgs.Cancelled -or -not $eventArgs.Result -or $eventArgs.Result.Length -lt 16){return}
+        [IO.File]::WriteAllBytes($cacheRef,$eventArgs.Result)
+        $mem=[IO.MemoryStream]::new($eventArgs.Result);$source=[Drawing.Image]::FromStream($mem);$copy=New-Object Drawing.Bitmap($source);$source.Dispose();$mem.Dispose()
+        if(-not $tileRef.IsDisposed){$invoke={if(-not $tileRef.IsDisposed){$old=$tileRef.Image;$tileRef.Image=$copy;if($old){$old.Dispose()}}}.GetNewClosure();$null=$tileRef.BeginInvoke([Action]$invoke)}
+      } catch { } finally { $sender.Dispose() }
+    }.GetNewClosure()
+    $client.add_DownloadDataCompleted($handler);$client.DownloadDataAsync($uri)
+  } catch { }
+}
+function Refresh-CatalogSelectionCount {
+  if($script:CatalogSelectionLabel){$script:CatalogSelectionLabel.Text=('Selected apps: {0}' -f $script:CatalogSelected.Count)}
+}
+function Load-VisibleCatalogIcons {
+  if(-not $script:CatalogGrid -or -not $script:Form.Visible -or $tabs.SelectedTab -ne $installTab){return}
+  $viewport=New-Object System.Drawing.Rectangle(0,0,$script:CatalogGrid.ClientSize.Width,$script:CatalogGrid.ClientSize.Height)
+  foreach($tile in $script:CatalogGrid.Controls){if($tile.Bounds.IntersectsWith($viewport)){Request-AppIcon $tile.Tag $tile}}
+}
+function Render-AppCatalog {
+  if(-not $script:CatalogGrid -or -not $script:Catalog){return}
+  $script:CatalogGrid.SuspendLayout()
+  foreach($control in @($script:CatalogGrid.Controls)){if($control.Image){$control.Image.Dispose()};$control.Dispose()}
+  $query=$script:CatalogSearch.Text.Trim();$installedNames=@()
+  if($script:CatalogInstalledOnly){try{$installedNames=@(Get-InstalledApps | ForEach-Object {$_.Name})}catch{}}
+  $visible=@($script:Catalog | Where-Object {
+    ($script:CatalogCategory -eq 'All' -or $_.Category -eq $script:CatalogCategory) -and
+    (-not $query -or $_.Name.IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -ge 0 -or $_.Description.IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -ge 0 -or $_.Winget.IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -ge 0) -and
+    (-not $script:CatalogInstalledOnly -or $installedNames -contains $_.Name)
+  })
+  foreach($app in $visible) {
+    $tile=New-Button ($app.Name+$(if($app.Foss){'  ◇'}else{''})) 0 0 158
+    $tile.Size=New-Object System.Drawing.Size(158,58);$tile.AutoEllipsis=$true;$tile.TextImageRelation=[System.Windows.Forms.TextImageRelation]::ImageBeforeText;$tile.ImageAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.TextAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.Padding=New-Object System.Windows.Forms.Padding(7,2,3,2);$tile.Tag=$app;$tile.Image=New-AppPlaceholder $app.Name
+    if($script:CatalogSelected.ContainsKey($app.Key)){$tile.BackColor=[Drawing.Color]::FromArgb(44,91,150)}
+    $tooltip=[string]$app.Description;if($app.Foss){$tooltip+=' (Free and open source software.)'}
+    if($tooltip){$script:CatalogTips.SetToolTip($tile,$tooltip)}
+    $tile.Add_Click({
+      param($sender,$eventArgs)
+      $selectedApp=$sender.Tag
+      if($script:CatalogSelected.ContainsKey($selectedApp.Key)){$script:CatalogSelected.Remove($selectedApp.Key)|Out-Null;$sender.BackColor=[Drawing.Color]::FromArgb(45,57,74)}
+      else{$script:CatalogSelected[$selectedApp.Key]=$selectedApp;$sender.BackColor=[Drawing.Color]::FromArgb(44,91,150)}
+      Refresh-CatalogSelectionCount
+    })
+    [void]$script:CatalogGrid.Controls.Add($tile)
+  }
+  $script:CatalogGrid.ResumeLayout()
+  Load-VisibleCatalogIcons
+  if($script:CatalogResultsLabel){$script:CatalogResultsLabel.Text=('{0} applications shown | 239 in catalog' -f $visible.Count)}
+  Refresh-CatalogSelectionCount
+}
+function Get-CatalogPackageId($App,[string]$Manager) {
+  if($Manager -eq 'WinGet'){$id=[string]$App.Winget}else{$id=[string]$App.Chocolatey}
+  if($id -eq 'na' -or $id -notmatch '^[A-Za-z0-9._:+-]+$'){return $null}
+  return $id
+}
+function Start-CatalogPackageJob([string]$Action,[object[]]$Apps,[string]$Manager) {
+  if($Action -ne 'UpgradeAll' -and (-not $Apps -or $Apps.Count -eq 0)){Show-Notice 'Select one or more app cards first.';return}
+  $command=if($Manager -eq 'WinGet'){'winget.exe'}else{'choco.exe'}
+  if(-not (Get-Command $command -ErrorAction SilentlyContinue)){Show-Notice ($command+' is not installed or is unavailable. Install the package manager first, then try again.') 'Package manager unavailable' 'Warning';return}
+  $supported=@();$unsupported=0
+  if($Action -ne 'UpgradeAll') {foreach($app in $Apps){$id=Get-CatalogPackageId $app $Manager;if($id -and $Action -eq 'Uninstall' -and ($id -match '^(Microsoft\.Edge|Microsoft\.EdgeWebView2Runtime|Microsoft\.WindowsStore|Microsoft\.DesktopAppInstaller|Microsoft\.VCLibs|Microsoft\.DotNet|Microsoft\.WindowsAppRuntime)' -or $id -match '^(vcredist|dotnet)')){$unsupported++;continue};if($id){$supported+=@{Name=[string]$app.Name;Id=$id}}else{$unsupported++}}}
+  if($Action -ne 'UpgradeAll' -and $supported.Count -eq 0){if($Action -eq 'Uninstall' -and $unsupported){Show-Notice 'Selected Windows components such as Edge and system runtimes are protected, or have no package ID for the chosen manager.';return};Show-Notice ('None of the selected applications have a '+$Manager+' package ID. Switch package manager or use the publisher website.');return}
+  $labels=@($supported | Select-Object -First 12 | ForEach-Object {"$($_.Name) [$($_.Id)]"})
+  if($supported.Count -gt $labels.Count){$labels+=('...and {0} more' -f ($supported.Count-$labels.Count))}
+  $actionName=switch($Action){'Install'{'Install or upgrade selected apps'}'Upgrade'{'Upgrade selected apps'}'Uninstall'{'Uninstall selected apps'}'UpgradeAll'{'Upgrade all packages'}}
+  $details=switch($Action){
+    'Install'{'Installs selected applications, or upgrades them if already installed.'}
+    'Upgrade'{'Asks the selected package manager to upgrade only these applications. Apps without an available update may be skipped.'}
+    'Uninstall'{'Removes selected packages through the package manager. This can delete app data and cannot be undone with System Restore.'}
+    'UpgradeAll'{'Upgrades every package the selected package manager can detect, including apps not listed in this catalog. Review the package manager output.'}
+  }
+  $message=$details+[Environment]::NewLine+[Environment]::NewLine+'Package manager: '+$Manager
+  if($Action -ne 'UpgradeAll'){$message+=[Environment]::NewLine+[Environment]::NewLine+($labels -join [Environment]::NewLine)}
+  if($unsupported){if($Action -eq 'Uninstall'){$message+=[Environment]::NewLine+[Environment]::NewLine+("$unsupported selected item(s) are protected Windows components or have no matching package ID and will be skipped.")}else{$message+=[Environment]::NewLine+[Environment]::NewLine+("$unsupported selected item(s) will be skipped because $Manager has no matching package ID.")}}
+  if(-not (Confirm-Action $actionName $message)){return}
+  try {
+    New-Item -ItemType Directory -Path $script:StateDir -Force | Out-Null
+    $manifest=Join-Path $script:StateDir ('package-job-{0}.json' -f [guid]::NewGuid().ToString('N'));$worker=Join-Path $script:StateDir 'package-worker.ps1'
+    if($Action -ne 'UpgradeAll'){ConvertTo-Json -InputObject @($supported) -Depth 4 | Set-Content -LiteralPath $manifest -Encoding UTF8}
+    $workerText=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('cGFyYW0oW1ZhbGlkYXRlU2V0KCdXaW5HZXQnLCdDaG9jb2xhdGV5JyldW3N0cmluZ10kTWFuYWdlcixbVmFsaWRhdGVTZXQoJ0luc3RhbGwnLCdVcGdyYWRlJywnVW5pbnN0YWxsJywnVXBncmFkZUFsbCcpXVtzdHJpbmddJEFjdGlvbixbc3RyaW5nXSRNYW5pZmVzdCkKJEVycm9yQWN0aW9uUHJlZmVyZW5jZT0nQ29udGludWUnCldyaXRlLUhvc3QgKCJUd2VhayB5YnggcGFja2FnZSB0YXNrOiAkQWN0aW9uIHVzaW5nICRNYW5hZ2VyIikgLUZvcmVncm91bmRDb2xvciBDeWFuCmlmKCRBY3Rpb24gLWVxICdVcGdyYWRlQWxsJyl7CiAgaWYoJE1hbmFnZXIgLWVxICdXaW5HZXQnKXsmIHdpbmdldC5leGUgdXBncmFkZSAtLWFsbCAtLWFjY2VwdC1zb3VyY2UtYWdyZWVtZW50cyAtLWFjY2VwdC1wYWNrYWdlLWFncmVlbWVudHMgLS1kaXNhYmxlLWludGVyYWN0aXZpdHl9CiAgZWxzZXsmIGNob2NvLmV4ZSB1cGdyYWRlIGFsbCAteSAtLW5vLXByb2dyZXNzfQogIFdyaXRlLUhvc3QgKFtFbnZpcm9ubWVudF06Ok5ld0xpbmUrIkZpbmlzaGVkIHdpdGggZXhpdCBjb2RlICRMQVNURVhJVENPREUuIikKfWVsc2V7CiAgJGVudHJpZXM9QChHZXQtQ29udGVudCAtTGl0ZXJhbFBhdGggJE1hbmlmZXN0IC1SYXcgfCBDb252ZXJ0RnJvbS1Kc29uKQogIGZvcmVhY2goJGVudHJ5IGluICRlbnRyaWVzKXsKICAgICRpZD1bc3RyaW5nXSRlbnRyeS5JZAogICAgaWYoJE1hbmFnZXIgLWVxICdXaW5HZXQnKXsKICAgICAgJHNvdXJjZT0nd2luZ2V0JztpZigkaWQuU3RhcnRzV2l0aCgnbXNzdG9yZTonKSl7JHNvdXJjZT0nbXNzdG9yZSc7JGlkPSRpZC5TdWJzdHJpbmcoOCl9CiAgICAgIGlmKCRpZCAtbm90bWF0Y2ggJ15bQS1aYS16MC05Ll8rLV0rJCcpe1dyaXRlLVdhcm5pbmcgIlNraXBwaW5nIGludmFsaWQgcGFja2FnZSBJRDogJGlkIjtjb250aW51ZX0KICAgICAgJHZlcmI9c3dpdGNoKCRBY3Rpb24peydJbnN0YWxsJ3snaW5zdGFsbCd9J1VwZ3JhZGUneyd1cGdyYWRlJ30nVW5pbnN0YWxsJ3sndW5pbnN0YWxsJ319CiAgICAgIFdyaXRlLUhvc3QgKFtFbnZpcm9ubWVudF06Ok5ld0xpbmUrIj09PSAkdmVyYiAkKCRlbnRyeS5OYW1lKSA9PT0iKQogICAgICAmIHdpbmdldC5leGUgJHZlcmIgLS1pZCAkaWQgLS1leGFjdCAtLXNvdXJjZSAkc291cmNlIC0tYWNjZXB0LXNvdXJjZS1hZ3JlZW1lbnRzIC0tYWNjZXB0LXBhY2thZ2UtYWdyZWVtZW50cyAtLWRpc2FibGUtaW50ZXJhY3Rpdml0eQogICAgfWVsc2V7CiAgICAgIGlmKCRpZCAtbm90bWF0Y2ggJ15bQS1aYS16MC05Ll8tXSskJyl7V3JpdGUtV2FybmluZyAiU2tpcHBpbmcgaW52YWxpZCBDaG9jb2xhdGV5IElEOiAkaWQiO2NvbnRpbnVlfQogICAgICAkdmVyYj1zd2l0Y2goJEFjdGlvbil7J0luc3RhbGwneydpbnN0YWxsJ30nVXBncmFkZSd7J3VwZ3JhZGUnfSdVbmluc3RhbGwneyd1bmluc3RhbGwnfX0KICAgICAgV3JpdGUtSG9zdCAoW0Vudmlyb25tZW50XTo6TmV3TGluZSsiPT09ICR2ZXJiICQoJGVudHJ5Lk5hbWUpID09PSIpCiAgICAgICYgY2hvY28uZXhlICR2ZXJiICRpZCAteSAtLW5vLXByb2dyZXNzCiAgICB9CiAgICBXcml0ZS1Ib3N0ICgiRXhpdCBjb2RlOiAkTEFTVEVYSVRDT0RFIikKICB9Cn0KV3JpdGUtSG9zdCAoW0Vudmlyb25tZW50XTo6TmV3TGluZSsiQ2xvc2UgdGhpcyB3aW5kb3cgd2hlbiB5b3UgYXJlIGRvbmUgcmV2aWV3aW5nIHRoZSBvdXRwdXQuIikgLUZvcmVncm91bmRDb2xvciBZZWxsb3cKUmVhZC1Ib3N0ICdQcmVzcyBFbnRlciB0byBjbG9zZSc='))
+    Set-Content -LiteralPath $worker -Value $workerText -Encoding UTF8
+    $workerArgs='-NoProfile -ExecutionPolicy Bypass -NoExit -File "{0}" -Manager {1} -Action {2}' -f $worker,$Manager,$Action
+    if($Action -ne 'UpgradeAll'){$workerArgs+=' -Manifest "'+$manifest+'"'}
+    if($Manager -eq 'Chocolatey'){Start-Process -FilePath 'powershell.exe' -ArgumentList $workerArgs -Verb RunAs | Out-Null}else{Start-Process -FilePath 'powershell.exe' -ArgumentList $workerArgs | Out-Null}
+    Set-Status ($actionName+' started in a separate PowerShell window.')
+  } catch {Show-Notice $_.Exception.Message 'Package task error' 'Error'}
+}
 function Get-SystemSummary {
   $apps=Get-InstalledApps
   $free='Unknown'
@@ -772,6 +887,82 @@ function Update-Dashboard {
   } catch { Set-Status ('Dashboard could not load all system details: {0}' -f $_.Exception.Message) }
 }
 $refreshDashboard.Add_Click({if(Confirm-Action 'Refresh dashboard' 'Reads Windows version, CPU, graphics card, memory, installed app count, startup count, and free space. It does not change settings.') {Update-Dashboard;Set-Status 'Dashboard refreshed.'}})
+
+$installTab=New-Tab 'Install'
+$installTab.Controls.Add((New-Label 'Browse the current WinUtil app catalog. Select several cards, then review and confirm before package actions.' 18 10 1030 28 10))
+$script:CatalogPath=Join-Path $PSScriptRoot 'app-catalog.json'
+if(-not (Test-Path -LiteralPath $script:CatalogPath)){$script:CatalogPath=Join-Path $env:TEMP 'Tweak-ybx-app-catalog.json'}
+$script:Catalog=@()
+try{if(Test-Path -LiteralPath $script:CatalogPath){$script:Catalog=@(Get-Content -LiteralPath $script:CatalogPath -Raw | ConvertFrom-Json)}}catch{$script:Catalog=@()}
+if(-not $script:Catalog.Count){$installTab.Controls.Add((New-Label 'The app catalog is missing. Download the project ZIP or use the GitHub one-line launcher while online.' 20 46 1000 30 10))}
+$script:CatalogSelected=@{};$script:CatalogCategory='All';$script:CatalogInstalledOnly=$false;$script:RequestedIcons=@{}
+$script:CatalogSearch=New-Object System.Windows.Forms.TextBox
+$script:CatalogSearch.Location=New-Object System.Drawing.Point(20,45);$script:CatalogSearch.Size=New-Object System.Drawing.Size(360,28)
+$script:CatalogSearch.BackColor=[Drawing.Color]::FromArgb(35,42,54);$script:CatalogSearch.ForeColor=[Drawing.Color]::White
+$installTab.Controls.Add($script:CatalogSearch)
+$script:CatalogResultsLabel=New-Label 'Loading catalog...' 394 49 500 24 9
+$installTab.Controls.Add($script:CatalogResultsLabel)
+$categoryFlow=New-Object System.Windows.Forms.FlowLayoutPanel
+$categoryFlow.Location=New-Object System.Drawing.Point(20,79);$categoryFlow.Size=New-Object System.Drawing.Size(1050,43);$categoryFlow.WrapContents=$false;$categoryFlow.AutoScroll=$true;$categoryFlow.FlowDirection='LeftToRight'
+$installTab.Controls.Add($categoryFlow)
+$script:CatalogCategoryButtons=@{}
+foreach($category in (@('All')+@($script:Catalog | Select-Object -ExpandProperty Category -Unique | Sort-Object))) {
+  $catButton=New-Button $category 0 0 ([Math]::Max(74,[Math]::Min(132,($category.Length*7+24))))
+  $catButton.Height=30;$catButton.Tag=$category
+  $catButton.Add_Click({
+    param($sender,$eventArgs)
+    $script:CatalogCategory=[string]$sender.Tag
+    foreach($btn in $script:CatalogCategoryButtons.Values){$btn.BackColor=[Drawing.Color]::FromArgb(45,57,74)}
+    $sender.BackColor=[Drawing.Color]::FromArgb(37,99,170)
+    Render-AppCatalog
+  })
+  if($category -eq 'All'){$catButton.BackColor=[Drawing.Color]::FromArgb(37,99,170)}
+  $script:CatalogCategoryButtons[$category]=$catButton
+  [void]$categoryFlow.Controls.Add($catButton)
+}
+$actionPanel=New-Object System.Windows.Forms.Panel
+$actionPanel.Location=New-Object System.Drawing.Point(20,132);$actionPanel.Size=New-Object System.Drawing.Size(165,430);$actionPanel.Anchor='Top,Bottom,Left'
+$actionPanel.BackColor=[Drawing.Color]::FromArgb(29,35,46);$installTab.Controls.Add($actionPanel)
+$actionPanel.Controls.Add((New-Label 'Actions' 10 8 140 24 11))
+$installSelectedButton=New-Button 'Install selected' 8 37 148
+$updateSelectedButton=New-Button 'Update selected' 8 80 148
+$uninstallSelectedButton=New-Button 'Uninstall selected' 8 123 148;$uninstallSelectedButton.BackColor=[Drawing.Color]::FromArgb(147,56,56)
+$upgradeAllButton=New-Button 'Update all apps' 8 166 148
+$actionPanel.Controls.AddRange([System.Windows.Forms.Control[]]@($installSelectedButton,$updateSelectedButton,$uninstallSelectedButton,$upgradeAllButton))
+$actionPanel.Controls.Add((New-Label 'Package manager' 10 218 145 24 10))
+$wingetRadio=New-Object System.Windows.Forms.RadioButton;$wingetRadio.Text='WinGet';$wingetRadio.Location=New-Object System.Drawing.Point(12,244);$wingetRadio.AutoSize=$true;$wingetRadio.Checked=$true;$wingetRadio.ForeColor=[Drawing.Color]::White
+$chocoRadio=New-Object System.Windows.Forms.RadioButton;$chocoRadio.Text='Chocolatey';$chocoRadio.Location=New-Object System.Drawing.Point(12,270);$chocoRadio.AutoSize=$true;$chocoRadio.ForeColor=[Drawing.Color]::White
+$actionPanel.Controls.AddRange([System.Windows.Forms.Control[]]@($wingetRadio,$chocoRadio))
+$script:CatalogSelectionLabel=New-Label 'Selected apps: 0' 10 305 145 36 9
+$actionPanel.Controls.Add($script:CatalogSelectionLabel)
+$clearCatalogButton=New-Button 'Clear selection' 8 349 148
+$installedCatalogButton=New-Button 'Show installed apps' 8 392 148
+$actionPanel.Controls.AddRange([System.Windows.Forms.Control[]]@($clearCatalogButton,$installedCatalogButton))
+$script:CatalogGrid=New-Object System.Windows.Forms.FlowLayoutPanel
+$script:CatalogGrid.Location=New-Object System.Drawing.Point(195,132);$script:CatalogGrid.Size=New-Object System.Drawing.Size(875,430);$script:CatalogGrid.Anchor='Top,Bottom,Left,Right'
+$script:CatalogGrid.AutoScroll=$true;$script:CatalogGrid.WrapContents=$true;$script:CatalogGrid.FlowDirection='LeftToRight';$script:CatalogGrid.Padding=New-Object System.Windows.Forms.Padding(2)
+$installTab.Controls.Add($script:CatalogGrid)
+$script:CatalogGrid.Add_Scroll({Load-VisibleCatalogIcons})
+$script:CatalogGrid.Add_SizeChanged({Load-VisibleCatalogIcons})
+$script:CatalogTips=New-Object System.Windows.Forms.ToolTip
+$script:CatalogTips.AutoPopDelay=12000;$script:CatalogTips.InitialDelay=450;$script:CatalogTips.ReshowDelay=100
+$script:CatalogSearch.Add_TextChanged({Render-AppCatalog})
+$wingetRadio.Add_CheckedChanged({if($wingetRadio.Checked){$script:CatalogManager='WinGet'}})
+$chocoRadio.Add_CheckedChanged({if($chocoRadio.Checked){$script:CatalogManager='Chocolatey'}})
+$script:CatalogManager='WinGet'
+$clearCatalogButton.Add_Click({if(Confirm-Action 'Clear app selection' 'Unselects catalog cards only. It does not change installed apps.'){$script:CatalogSelected.Clear();Render-AppCatalog}})
+$installedCatalogButton.Add_Click({
+  $nextInstalledOnly=-not $script:CatalogInstalledOnly
+  $script:CatalogSearch.Clear();$script:CatalogInstalledOnly=$nextInstalledOnly
+  if($script:CatalogInstalledOnly){$installedCatalogButton.Text='Show all apps'}else{$installedCatalogButton.Text='Show installed apps'}
+  Render-AppCatalog
+})
+$installSelectedButton.Add_Click({Start-CatalogPackageJob 'Install' @($script:CatalogSelected.Values) $script:CatalogManager})
+$updateSelectedButton.Add_Click({Start-CatalogPackageJob 'Upgrade' @($script:CatalogSelected.Values) $script:CatalogManager})
+$uninstallSelectedButton.Add_Click({Start-CatalogPackageJob 'Uninstall' @($script:CatalogSelected.Values) $script:CatalogManager})
+$upgradeAllButton.Add_Click({Start-CatalogPackageJob 'UpgradeAll' @() $script:CatalogManager})
+Render-AppCatalog
+$tabs.Add_SelectedIndexChanged({if($tabs.SelectedTab -eq $installTab){Render-AppCatalog}})
 $tweaksTab=New-Tab 'Tweaks'
 $tweaksTab.AutoScroll=$true
 $tweaksTab.Controls.Add((New-Label 'Preset level' 22 20 150 26 11))
