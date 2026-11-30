@@ -551,18 +551,17 @@ $title.ForeColor=[System.Drawing.Color]::FromArgb(108,178,255);$title.Location=N
 $header.Controls.Add($title)
 $logoPath=Join-Path $PSScriptRoot 'assets\ybx-logo.png'
 if(-not (Test-Path -LiteralPath $logoPath)) { $logoPath=Join-Path $env:TEMP 'Tweak-ybx-logo.png' }
+$iconPath=Join-Path $PSScriptRoot 'assets\ybx.ico'
+if(-not (Test-Path -LiteralPath $iconPath)) { $iconPath=Join-Path $env:TEMP 'Tweak-ybx.ico' }
+if(Test-Path -LiteralPath $iconPath) { try { $script:Form.Icon=New-Object System.Drawing.Icon($iconPath) } catch {} }
 if(Test-Path -LiteralPath $logoPath) {
-  $logoPanel=New-Object System.Windows.Forms.Panel
-  $logoPanel.Location=New-Object System.Drawing.Point(24,19);$logoPanel.Size=New-Object System.Drawing.Size(64,64)
-  $logoPanel.BackColor=[System.Drawing.Color]::FromArgb(241,246,252)
-  $logoShape=New-Object System.Drawing.Drawing2D.GraphicsPath;$logoD=14
-  $logoShape.AddArc(0,0,$logoD,$logoD,180,90);$logoShape.AddArc(64-$logoD,0,$logoD,$logoD,270,90);$logoShape.AddArc(64-$logoD,64-$logoD,$logoD,$logoD,0,90);$logoShape.AddArc(0,64-$logoD,$logoD,$logoD,90,90);$logoShape.CloseFigure()
-  $logoPanel.Region=New-Object System.Drawing.Region($logoShape);$logoShape.Dispose()
   $logoImage=New-Object System.Windows.Forms.PictureBox
-  $logoImage.Location=New-Object System.Drawing.Point(4,4);$logoImage.Size=New-Object System.Drawing.Size(56,56)
+  $logoImage.Location=New-Object System.Drawing.Point(24,20);$logoImage.Size=New-Object System.Drawing.Size(64,64)
   $logoImage.SizeMode=[System.Windows.Forms.PictureBoxSizeMode]::Zoom;$logoImage.BackColor=[System.Drawing.Color]::Transparent
-  $logoImage.Image=[System.Drawing.Image]::FromFile($logoPath)
-  $logoPanel.Controls.Add($logoImage);$header.Controls.Add($logoPanel)
+  $logoStream=[System.IO.File]::OpenRead($logoPath)
+  try { $sourceImage=[System.Drawing.Image]::FromStream($logoStream);$logoImage.Image=New-Object System.Drawing.Bitmap($sourceImage);$sourceImage.Dispose() }
+  finally { $logoStream.Dispose() }
+  $header.Controls.Add($logoImage)
 }
 $subtitle=New-Object System.Windows.Forms.Label
 $subtitle.Text='Tune Windows your way. Review changes, control startup, and compare before and after.'
