@@ -3,7 +3,7 @@
   try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $version = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-    $uri = "https://raw.githubusercontent.com/y1bx/Tweak-ybx/main/PC-Tweak-Assistant.ps1?refresh=$version"
+    $uri = 'https://api.github.com/repos/y1bx/Tweak-ybx/contents/PC-Tweak-Assistant.ps1?ref=main'
     $path = Join-Path $env:TEMP ('Tweak-ybx-{0}.ps1' -f $version)
     $logoUri = "https://raw.githubusercontent.com/y1bx/Tweak-ybx/main/assets/ybx-logo.png?refresh=$version"
     $iconUri = "https://raw.githubusercontent.com/y1bx/Tweak-ybx/main/assets/ybx.ico?refresh=$version"
@@ -14,7 +14,10 @@
     Invoke-WebRequest -UseBasicParsing -Uri $logoUri -OutFile $logoPath -ErrorAction Stop
     Invoke-WebRequest -UseBasicParsing -Uri $iconUri -OutFile $iconPath -ErrorAction Stop
     Invoke-WebRequest -UseBasicParsing -Uri $catalogUri -OutFile $catalogPath -ErrorAction Stop
-    Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $path -ErrorAction Stop
+    $sourceInfo = Invoke-RestMethod -UseBasicParsing -Uri $uri -Headers @{Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'} -ErrorAction Stop
+    if($sourceInfo.encoding -ne 'base64' -or [string]::IsNullOrWhiteSpace([string]$sourceInfo.content)) { throw 'GitHub did not return the script source.' }
+    $sourceBytes = [Convert]::FromBase64String(([string]$sourceInfo.content -replace '\s',''))
+    [IO.File]::WriteAllBytes($path,$sourceBytes)
     $parseTokens = $null
     $parseErrors = $null
     [System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$parseTokens,[ref]$parseErrors) | Out-Null
