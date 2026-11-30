@@ -1,4 +1,4 @@
-param([string]$ApplyOnStart, [switch]$RestoreOnStart, [switch]$CreatePointOnStart)
+param([string]$ApplyOnStart, [switch]$RestoreOnStart, [switch]$CreatePointOnStart, [string]$ApplyMpo, [switch]$EnableUltimatePlan, [switch]$RemoveUltimatePlan)
 
 $ErrorActionPreference = 'Stop'
 $script:StateDir = Join-Path $env:LOCALAPPDATA 'Tweak-ybx'
@@ -21,7 +21,24 @@ $script:Items = @(
   @{Key='HiddenFiles'; Name='Show hidden files'; Description='Shows hidden files in File Explorer. Avoid changing hidden Windows or app files.'},
   @{Key='MouseAcceleration'; Name='Turn off mouse acceleration'; Description='Uses a more consistent pointer distance for a given mouse movement; pointer feel may change.'},
   @{Key='CenterTaskbar'; Name='Center taskbar icons (Windows 11)'; Description='Centers taskbar icons. This is a layout preference and applies on supported Windows 11 versions.'},
-  @{Key='LongPaths'; Name='Enable long file paths'; Description='Allows supporting apps to use longer paths. Older apps may still keep the traditional limit.'}
+  @{Key='LongPaths'; Name='Enable long file paths'; Description='Allows supporting apps to use longer paths. Older apps may still keep the traditional limit.'},
+  @{Key='BsodVerbose'; Name='Show detailed blue-screen information'; Description='Shows extra information on a blue-screen crash. It does not prevent crashes and may expose technical details on screen.'},
+  @{Key='DisableLockScreen'; Name='Skip the lock screen'; Description='Attempts to skip the lock screen before sign-in. Account sign-in security remains controlled by Windows Hello and account settings.'},
+  @{Key='LogonAcrylic'; Name='Use acrylic sign-in background'; Description='Allows the translucent acrylic effect on the sign-in screen where supported. This is visual only.'},
+  @{Key='VerboseLogon'; Name='Show detailed sign-in messages'; Description='Shows status messages while Windows signs in or shuts down. It does not make sign-in faster.'},
+  @{Key='NewOutlook'; Name='Use the new Outlook experience'; Description='Selects the new Outlook experience for supported Office installations. Availability depends on the Outlook version and account.'},
+  @{Key='NumLockStartup'; Name='Turn Num Lock on at sign-in'; Description='Requests Num Lock on at the sign-in screen and for this account. Firmware or keyboard settings may override it.'},
+  @{Key='S0Network'; Name='Keep network available during Modern Standby'; Description='Allows network connectivity during supported S0 Modern Standby sleep. This can use more battery and may be ignored by the device.'},
+  @{Key='S3Sleep'; Name='Request S3 sleep mode'; Description='Requests legacy S3 sleep instead of Modern Standby. Many newer PCs do not support S3; this can affect sleep and wake behavior.'},
+  @{Key='AlwaysShowScrollbars'; Name='Always show scroll bars'; Description='Keeps scroll bars visible in supported Windows interfaces. This is an accessibility and appearance preference.'},
+  @{Key='SettingsHome'; Name='Show the Settings home page'; Description='Removes a policy that hides the Windows Settings home page. Organization-managed policy may override this setting.'},
+  @{Key='StartBingSearch'; Name='Include Bing in Start search'; Description='Allows online Bing results in Start search where supported. Search behavior and online content may change.'},
+  @{Key='StartRecommendations'; Name='Show Start menu recommendations'; Description='Allows the recommended section in Start. Windows Spotlight on the lock screen may also be affected on some versions.'},
+  @{Key='StickyKeys'; Name='Enable the Sticky Keys shortcut'; Description='Restores the standard Sticky Keys accessibility shortcut configuration. Pressing Shift five times may prompt to turn it on.'},
+  @{Key='TaskbarSearch'; Name='Show Search on the taskbar'; Description='Shows the Search control on the taskbar. This changes taskbar layout only.'},
+  @{Key='TaskView'; Name='Show Task View on the taskbar'; Description='Shows the Task View button on the taskbar for switching desktops and windows.'},
+  @{Key='BatteryPercentage'; Name='Show battery percentage'; Description='Shows the battery percentage in the system tray on supported Windows versions and devices.'},
+  @{Key='WindowSnapping'; Name='Enable window snapping'; Description='Allows Windows to arrange windows when they are dragged to screen edges. This changes window behavior, not performance.'}
 )
 $script:PresetKeys = @{
   'Light'=@('Transparency')
@@ -71,7 +88,43 @@ $script:RegistryTweaks = @{
     @{Path='HKCU:\Control Panel\Mouse';Name='MouseThreshold2';Value='0';Kind='String'}
   )
   'CenterTaskbar'=@(@{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced';Name='TaskbarAl';Value=1;Kind='DWord'})
-  'LongPaths'=@(@{Path='HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem';Name='LongPathsEnabled';Value=1;Kind='DWord'})
+'LongPaths'=@(@{Path='HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem';Name='LongPathsEnabled';Value=1;Kind='DWord'})
+  'BsodVerbose'=@(
+    @{Path='HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl';Name='DisplayParameters';Value=1;Kind='DWord'},
+    @{Path='HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl';Name='DisableEmoticon';Value=1;Kind='DWord'}
+  )
+  'DisableLockScreen'=@(@{Path='HKLM:\SOFTWARE\Policies\Microsoft\Windows\Personalization';Name='NoLockScreen';Value=1;Kind='DWord'})
+  'LogonAcrylic'=@(@{Path='HKLM:\SOFTWARE\Policies\Microsoft\Windows\System';Name='DisableAcrylicBackgroundOnLogon';Value=0;Kind='DWord'})
+  'VerboseLogon'=@(@{Path='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System';Name='VerboseStatus';Value=1;Kind='DWord'})
+  'NewOutlook'=@(
+    @{Path='HKCU:\SOFTWARE\Microsoft\Office\16.0\Outlook\Preferences';Name='UseNewOutlook';Value=1;Kind='DWord'},
+    @{Path='HKCU:\Software\Microsoft\Office\16.0\Outlook\Options\General';Name='HideNewOutlookToggle';Value=0;Kind='DWord'},
+    @{Path='HKCU:\Software\Policies\Microsoft\Office\16.0\Outlook\Options\General';Name='DoNewOutlookAutoMigration';Value=0;Kind='DWord'},
+    @{Path='HKCU:\Software\Policies\Microsoft\Office\16.0\Outlook\Preferences';Name='NewOutlookMigrationUserSetting';Value=0;Kind='DWord'}
+  )
+  'NumLockStartup'=@(
+    @{Path='Registry::HKEY_USERS\.DEFAULT\Control Panel\Keyboard';Name='InitialKeyboardIndicators';Value='2';Kind='String'},
+    @{Path='HKCU:\Control Panel\Keyboard';Name='InitialKeyboardIndicators';Value='2';Kind='String'}
+  )
+  'S0Network'=@(@{Path='HKCU:\SOFTWARE\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9';Name='ACSettingIndex';Value=1;Kind='DWord'})
+  'S3Sleep'=@(@{Path='HKLM:\SYSTEM\CurrentControlSet\Control\Power';Name='PlatformAoAcOverride';Value=0;Kind='DWord'})
+  'AlwaysShowScrollbars'=@(@{Path='HKCU:\Control Panel\Accessibility';Name='DynamicScrollbars';Value=0;Kind='DWord'})
+  'SettingsHome'=@(@{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer';Name='SettingsPageVisibility';Value='show:home';Kind='String'})
+  'StartBingSearch'=@(@{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Search';Name='BingSearchEnabled';Value=1;Kind='DWord'})
+  'StartRecommendations'=@(
+    @{Path='HKLM:\SOFTWARE\Microsoft\PolicyManager\current\device\Start';Name='HideRecommendedSection';Value=0;Kind='DWord'},
+    @{Path='HKLM:\SOFTWARE\Microsoft\PolicyManager\current\device\Education';Name='IsEducationEnvironment';Value=0;Kind='DWord'},
+    @{Path='HKLM:\SOFTWARE\Policies\Microsoft\Windows\Explorer';Name='HideRecommendedSection';Value=0;Kind='DWord'}
+  )
+  'StickyKeys'=@(@{Path='HKCU:\Control Panel\Accessibility\StickyKeys';Name='Flags';Value='506';Kind='DWord'})
+  'TaskbarSearch'=@(@{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Search';Name='SearchboxTaskbarMode';Value=1;Kind='DWord'})
+  'TaskView'=@(@{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced';Name='ShowTaskViewButton';Value=1;Kind='DWord'})
+  'BatteryPercentage'=@(@{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced';Name='IsBatteryPercentageEnabled';Value=1;Kind='DWord'})
+  'WindowSnapping'=@(@{Path='HKCU:\Control Panel\Desktop';Name='WindowArrangementActive';Value='1';Kind='String'})
+  'MPO'=@(
+    @{Path='HKLM:\SOFTWARE\Microsoft\Windows\Dwm';Name='OverlayTestMode';Value=0;Kind='DWord'},
+    @{Path='HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers';Name='DisableOverlays';Value=0;Kind='DWord'}
+  )
 }
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -193,6 +246,88 @@ function Apply-Tweaks([string[]]$Keys) {
     Set-Status 'An error occurred while applying tweaks.'
     Show-Notice $_.Exception.Message 'Tweak error' 'Error'
   }
+}
+function Apply-MpoSetting([string]$Mode) {
+  if($Mode -notin @('Enabled','Compatibility','FullyDisabled')) { Show-Notice 'Choose one of the listed MPO modes first.'; return }
+  $description=switch($Mode) {
+    'Enabled' {'Restores the default Windows multiplane overlay behavior. This can help if overlays were previously disabled, but may bring back graphics flicker on affected PCs.'}
+    'Compatibility' {'Sets the Windows overlay compatibility workaround. This can affect display composition and may change behavior after a graphics driver update.'}
+    'FullyDisabled' {'Disables multiplane overlays. This may work around some graphics flicker, but can increase GPU work or power use. Use only when troubleshooting.'}
+  }
+  if(-not $ApplyMpo -and -not (Confirm-Action 'Change MPO display mode' ($description+' A restore point and registry backup are attempted first. A restart or sign-out may be needed.'))) { return }
+  if(-not (Is-Admin)) { Relaunch-Admin ('-ApplyMpo {0}' -f $Mode); return }
+  if(-not (New-RestorePoint)) {
+    $answer=[System.Windows.Forms.MessageBox]::Show('Windows could not create a restore point. Continue with the saved registry backup only?','Restore point unavailable',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+    if($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+  }
+  try {
+    Save-Backup
+    $dw='HKLM:\SOFTWARE\Microsoft\Windows\Dwm';$gd='HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers'
+    if($Mode -eq 'Enabled') {
+      Remove-ItemProperty -Path $dw -Name OverlayTestMode -ErrorAction SilentlyContinue
+      Remove-ItemProperty -Path $gd -Name DisableOverlays -ErrorAction SilentlyContinue
+    } elseif($Mode -eq 'Compatibility') {
+      New-Item -Path $dw -Force | Out-Null
+      Set-ItemProperty -Path $dw -Name OverlayTestMode -Type DWord -Value 5
+      Remove-ItemProperty -Path $gd -Name DisableOverlays -ErrorAction SilentlyContinue
+    } else {
+      New-Item -Path $dw -Force | Out-Null;New-Item -Path $gd -Force | Out-Null
+      Set-ItemProperty -Path $dw -Name OverlayTestMode -Type DWord -Value 5
+      Set-ItemProperty -Path $gd -Name DisableOverlays -Type DWord -Value 1
+    }
+    Set-Status ('MPO mode set to '+$Mode+'. Restart Windows to complete the change.')
+    Show-Notice 'MPO mode updated. Restart Windows to complete the display change.'
+  } catch { Show-Notice $_.Exception.Message 'MPO setting error' 'Error' }
+}
+function Get-UltimatePlanFile { Join-Path $script:StateDir 'ultimate-performance-guid.txt' }
+function Enable-UltimatePlan {
+  $message='Creates and activates the Windows Ultimate Performance power plan. This is intended for plugged-in desktop PCs; it can increase electricity use, heat, and fan noise, and can drain a laptop battery faster. A registry backup saves your current active plan.'
+  if(-not $EnableUltimatePlan -and -not (Confirm-Action 'Enable Ultimate Performance' $message)) { return }
+  if(-not (Is-Admin)) { Relaunch-Admin '-EnableUltimatePlan'; return }
+  if(-not (New-RestorePoint)) {
+    $answer=[System.Windows.Forms.MessageBox]::Show('Windows could not create a restore point. Continue with the saved power-plan backup only?','Restore point unavailable',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+    if($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+  }
+  try {
+    Save-Backup
+    $id=$null;$planFile=Get-UltimatePlanFile
+    if(Test-Path -LiteralPath $planFile) { $candidate=(Get-Content -LiteralPath $planFile -Raw).Trim();$plans=& powercfg.exe /list 2>$null; if(($plans -join "`n") -match [regex]::Escape($candidate)) {$id=$candidate} }
+    if(-not $id) {
+      $output=& powercfg.exe /duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61 2>&1
+      if(($output -join ' ') -match '([0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})') {$id=$Matches[1]} else { throw ('Could not create the power plan. '+($output -join ' ')) }
+      New-Item -ItemType Directory -Path $script:StateDir -Force | Out-Null
+      Set-Content -LiteralPath $planFile -Value $id -Encoding ASCII
+    }
+    & powercfg.exe /setactive $id
+    if($LASTEXITCODE -ne 0) { throw 'Windows could not activate the Ultimate Performance plan.' }
+    Set-Status 'Ultimate Performance plan enabled.'
+    Show-Notice 'Ultimate Performance is active. Expect increased power use and heat; switch back or remove it from this tab.'
+  } catch { Show-Notice $_.Exception.Message 'Power plan error' 'Error' }
+}
+function Remove-UltimatePlan {
+  $planFile=Get-UltimatePlanFile
+  if(-not (Test-Path -LiteralPath $planFile)) { Show-Notice 'Tweak ybx has no recorded Ultimate Performance plan to remove.';return }
+  $id=(Get-Content -LiteralPath $planFile -Raw).Trim()
+  if($id -notmatch '^[0-9a-fA-F-]{36}$') { Show-Notice 'The saved plan ID is invalid; no plan was removed.' 'Power plan error' 'Error';return }
+  if(-not $RemoveUltimatePlan -and -not (Confirm-Action 'Remove Ultimate Performance plan' 'Removes only the Ultimate Performance plan created and recorded by Tweak ybx. If it is active, Windows first switches to the power plan saved before the change, or Balanced.')) { return }
+  if(-not (Is-Admin)) { Relaunch-Admin '-RemoveUltimatePlan'; return }
+  try {
+    $plans=& powercfg.exe /list 2>$null
+    if(($plans -join "`n") -notmatch [regex]::Escape($id)) { Remove-Item -LiteralPath $planFile -Force;Show-Notice 'The recorded plan was already absent.';return }
+    $active=Get-CurrentPowerScheme
+    if($active -eq $id) {
+      $fallback=$null
+      if(Test-Path -LiteralPath $script:BackupFile) { $backup=Get-Content -LiteralPath $script:BackupFile -Raw | ConvertFrom-Json;$fallback=$backup.PowerScheme }
+      if(-not $fallback -or $fallback -eq $id) {$fallback='381b4222-f694-41f0-9685-ff5bb260df2e'}
+      & powercfg.exe /setactive $fallback
+      if($LASTEXITCODE -ne 0) { throw 'Could not switch away from the plan; it was not deleted.' }
+    }
+    & powercfg.exe /delete $id
+    if($LASTEXITCODE -ne 0) { throw 'Windows could not remove the recorded Ultimate Performance plan.' }
+    Remove-Item -LiteralPath $planFile -Force
+    Set-Status 'Ultimate Performance plan removed.'
+    Show-Notice 'The Ultimate Performance plan created by Tweak ybx was removed.'
+  } catch { Show-Notice $_.Exception.Message 'Power plan error' 'Error' }
 }
 function Restore-SavedSettings {
   if(-not (Test-Path -LiteralPath $script:BackupFile)) { Show-Notice 'No saved settings backup was found.'; return }
@@ -638,6 +773,7 @@ function Update-Dashboard {
 }
 $refreshDashboard.Add_Click({if(Confirm-Action 'Refresh dashboard' 'Reads Windows version, CPU, graphics card, memory, installed app count, startup count, and free space. It does not change settings.') {Update-Dashboard;Set-Status 'Dashboard refreshed.'}})
 $tweaksTab=New-Tab 'Tweaks'
+$tweaksTab.AutoScroll=$true
 $tweaksTab.Controls.Add((New-Label 'Preset level' 22 20 150 26 11))
 $preset=New-Object System.Windows.Forms.ComboBox
 $preset.DropDownStyle='DropDownList';$preset.Items.AddRange([object[]]@('Light','Medium','High','Minimal','Standard'));$preset.SelectedIndex=0
@@ -647,7 +783,7 @@ $script:PresetSummary=New-Label 'Light: 1 tweak. Selecting a level updates the c
 $script:PresetSummary.ForeColor=[System.Drawing.Color]::FromArgb(108,178,255)
 $tweaksTab.Controls.Add($script:PresetSummary)
 $list=New-Object System.Windows.Forms.ListView
-$list.Location=New-Object System.Drawing.Point(22,103);$list.Size=New-Object System.Drawing.Size(1060,340);$list.Anchor='Top,Bottom,Left,Right'
+$list.Location=New-Object System.Drawing.Point(22,103);$list.Size=New-Object System.Drawing.Size(1060,325);$list.Anchor='Top,Left,Right'
 $list.View='Details';$list.CheckBoxes=$true;$list.FullRowSelect=$true;$list.GridLines=$true
 $list.Groups.Clear()
 $essentialGroup=New-Object System.Windows.Forms.ListViewGroup('Essential tweaks',[System.Windows.Forms.HorizontalAlignment]::Left)
@@ -658,14 +794,30 @@ $list.BackColor=[System.Drawing.Color]::FromArgb(29,35,46);$list.ForeColor=[Syst
 foreach($item in $script:Items) {
   $row=New-Object System.Windows.Forms.ListViewItem($item.Name)
   [void]$row.SubItems.Add($item.Description);$row.Tag=$item.Key
-  if($item.Key -in @('DarkTheme','FileExtensions','HiddenFiles','MouseAcceleration','CenterTaskbar','LongPaths')) {$row.Group=$advancedGroup}else{$row.Group=$essentialGroup}
+  if($item.Key -in @('DarkTheme','FileExtensions','HiddenFiles','MouseAcceleration','CenterTaskbar','LongPaths','BsodVerbose','DisableLockScreen','LogonAcrylic','VerboseLogon','NewOutlook','NumLockStartup','S0Network','S3Sleep','AlwaysShowScrollbars','SettingsHome','StartBingSearch','StartRecommendations','StickyKeys','TaskbarSearch','TaskView','BatteryPercentage','WindowSnapping')) {$row.Group=$advancedGroup}else{$row.Group=$essentialGroup}
   [void]$list.Items.Add($row)
 }
 $tweaksTab.Controls.Add($list)
 $applyButton=New-Button 'Apply selected tweaks' 22 462 205
 $applyButton.BackColor=[System.Drawing.Color]::FromArgb(37,99,170)
 $tweaksTab.Controls.Add($applyButton)
-$tweaksTab.Controls.Add((New-Label 'Selecting a preset changes this checklist only. Apply asks for confirmation before changing Windows.' 22 514 1000 38 9))
+$tweaksTab.Controls.Add((New-Label 'Selecting a preset changes this checklist only. Apply asks for confirmation before changing Windows.' 22 478 1000 30 9))
+$tweaksTab.Controls.Add((New-Label 'Special settings' 22 512 160 24 11))
+$tweaksTab.Controls.Add((New-Label 'MPO display mode' 22 544 120 28 9))
+$mpoMode=New-Object System.Windows.Forms.ComboBox
+$mpoMode.DropDownStyle='DropDownList';[void]$mpoMode.Items.AddRange([object[]]@('Enabled (Windows default)','Disabled (Compatibility)','Fully Disabled'));$mpoMode.SelectedIndex=-1
+$mpoMode.Location=New-Object System.Drawing.Point(145,540);$mpoMode.Size=New-Object System.Drawing.Size(235,30);$tweaksTab.Controls.Add($mpoMode)
+$mpoButton=New-Button 'Apply MPO mode' 392 536 160;$tweaksTab.Controls.Add($mpoButton)
+$ultimateEnable=New-Button 'Enable Ultimate Performance' 570 536 220;$ultimateDisable=New-Button 'Remove Tweak ybx plan' 805 536 205
+$tweaksTab.Controls.AddRange([System.Windows.Forms.Control[]]@($ultimateEnable,$ultimateDisable))
+$tweaksTab.Controls.Add((New-Label 'MPO can affect display behavior; restart may be needed. Ultimate Performance is intended for plugged-in desktops and can increase power use and heat.' 22 578 1030 34 9))
+$mpoButton.Add_Click({
+  if($mpoMode.SelectedIndex -lt 0) {Show-Notice 'Choose an MPO mode first.';return}
+  $mode=@('Enabled','Compatibility','FullyDisabled')[$mpoMode.SelectedIndex]
+  Apply-MpoSetting $mode
+})
+$ultimateEnable.Add_Click({Enable-UltimatePlan})
+$ultimateDisable.Add_Click({Remove-UltimatePlan})
 $script:SelectedPreset='Light'
 $script:PresetChanging=$false
 $preset.Add_SelectedIndexChanged({
@@ -865,6 +1017,9 @@ $script:StatusLabel=New-Label 'Ready. Select a category to begin.' 20 10 980 23 
 $footer.Controls.Add($script:StatusLabel)
 
 if($ApplyOnStart) { Apply-Tweaks @($ApplyOnStart -split ','); exit }
+if($ApplyMpo) { Apply-MpoSetting $ApplyMpo; exit }
+if($EnableUltimatePlan) { Enable-UltimatePlan; exit }
+if($RemoveUltimatePlan) { Remove-UltimatePlan; exit }
 if($RestoreOnStart) { Restore-SavedSettings; exit }
 if($CreatePointOnStart) {
   if(New-RestorePoint) { Show-Notice 'Windows created a restore point.' }
@@ -876,3 +1031,4 @@ Refresh-AppList
 Refresh-StartupList
 Update-Dashboard
 [void]$script:Form.ShowDialog()
+
