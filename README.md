@@ -78,7 +78,9 @@ The profiles only check options in the list. They do not change Windows until **
 
 High performance may use more power, increase heat, and reduce laptop battery life. Disabling background capture prevents Xbox Game Bar background recording. Disabling update peer sharing leaves Windows Update available but can increase internet use. End task may close an app without saving. Hiding the Widgets button changes the taskbar layout; it does not uninstall Widgets.
 
-The **Optional preferences** group is separate from the presets and starts unchecked. It includes dark mode, showing file extensions, showing hidden files, disabling mouse acceleration, centering Windows 11 taskbar icons, and enabling long paths for apps that support them. These changes are included in the saved registry backup and can be restored. Showing hidden files can expose items you should not edit; changing file extensions can make files stop opening as expected.
+The **Optional preferences** group is separate from the presets and starts unchecked. It includes the settings shown in the screenshot that are not already covered: detailed blue-screen and sign-in messages, lock-screen and sign-in appearance, new Outlook preference, Num Lock, S0/S3 sleep behavior, scroll bars, Settings home, Bing search, Start recommendations, Sticky Keys, battery percentage, taskbar Search and Task View, and window snapping. They join the existing dark mode, file visibility, mouse, Game Mode, taskbar, and long-path preferences. Each item has a short explanation, asks before applying, and is included in the saved registry backup. Some options depend on Windows version or hardware. S3 sleep can change sleep and wake behavior; S0 network connectivity can use more battery; Start recommendations can affect Windows Spotlight; and hidden files or extensions should be changed carefully.
+
+`MPO display mode` separately restores Windows defaults or applies the compatibility or full-disable workaround. Display behavior can change; restart may be needed. `Ultimate Performance` separately creates a power profile and records its ID so the app can remove only the profile it created. It is intended for plugged-in desktop PCs and can increase power use, heat, and fan noise. These special actions also request confirmation and save a backup.
 
 The interface uses a dark navy palette with blue active tabs and rounded buttons. It is an original layout inspired by common Windows utility patterns.
 
@@ -165,3 +167,4 @@ LICENSE                  MIT License
 ## License
 
 Released under the MIT License. See [LICENSE](LICENSE).
+
