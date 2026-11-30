@@ -1102,7 +1102,11 @@ function Set-CatalogGridResponsiveWidth {
   if($script:CatalogGrid.Width -ne $targetWidth){$script:CatalogGrid.Width=$targetWidth}
 }
 $installTab.Add_SizeChanged({Set-CatalogZoomControlLayout;Set-CatalogCategoryLayout;Set-CatalogGridResponsiveWidth})
-$script:Form.Add_Shown({Set-CatalogZoomControlLayout;Set-CatalogCategoryLayout;Set-CatalogGridResponsiveWidth})
+$script:Form.Add_SizeChanged({Set-CatalogZoomControlLayout;Set-CatalogCategoryLayout;Set-CatalogGridResponsiveWidth})
+$script:Form.Add_Shown({
+  Set-CatalogZoomControlLayout;Set-CatalogCategoryLayout;Set-CatalogGridResponsiveWidth
+  $null=$script:Form.BeginInvoke([Action]{Set-CatalogGridResponsiveWidth;Set-CatalogGridLayout;Load-VisibleCatalogIcons})
+})
 $script:CatalogCategoryButtons=@{}
 $script:CatalogCategories=@('All','Browsers','Communications','Development','Document','Games','Microsoft Tools','Multimedia Tools','Pro Tools','Selfhosted Tools','Utilities')
 foreach($category in $script:CatalogCategories) {
@@ -1140,7 +1144,7 @@ $clearCatalogButton=New-Button 'Clear selection' 8 349 148
 $installedCatalogButton=New-Button 'Show installed apps' 8 392 148
 $actionPanel.Controls.AddRange([System.Windows.Forms.Control[]]@($clearCatalogButton,$installedCatalogButton))
 $script:CatalogGrid=New-Object System.Windows.Forms.Panel
-$script:CatalogGrid.Location=New-Object System.Drawing.Point(195,132);$script:CatalogGrid.Size=New-Object System.Drawing.Size(875,430);$script:CatalogGrid.Anchor='Top,Bottom,Left'
+$script:CatalogGrid.Location=New-Object System.Drawing.Point(195,132);$script:CatalogGrid.Size=New-Object System.Drawing.Size(875,430);$script:CatalogGrid.Anchor='Top,Bottom,Left,Right'
 $script:CatalogGrid.AutoScroll=$false;$script:CatalogGrid.BackColor=[Drawing.Color]::FromArgb(23,28,37)
 $installTab.Controls.Add($script:CatalogGrid)
 Set-CatalogGridResponsiveWidth
