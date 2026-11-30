@@ -556,26 +556,7 @@ $header.Controls.Add($subtitle)
 
 $tabs=New-Object System.Windows.Forms.TabControl
 $tabs.Location=New-Object System.Drawing.Point(18,130);$tabs.Size=New-Object System.Drawing.Size(1128,602);$tabs.Anchor='Top,Bottom,Left,Right'
-$tabs.Font=New-Object System.Drawing.Font('Segoe UI Semibold',10)
-$tabs.DrawMode=[System.Windows.Forms.TabDrawMode]::OwnerDrawFixed
-$tabs.ItemSize=New-Object System.Drawing.Size(94,34)
-$tabs.SizeMode=[System.Windows.Forms.TabSizeMode]::Fixed
-$tabs.BackColor=[System.Drawing.Color]::FromArgb(22,26,34)
-$tabs.Add_DrawItem({
-  param($sender,$eventArgs)
-  $g=$eventArgs.Graphics;$g.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-  $rect=$eventArgs.Bounds;$rect.Inflate(-2,-2)
-  $path=New-Object System.Drawing.Drawing2D.GraphicsPath
-  $r=8;$d=$r*2
-  $path.AddArc($rect.X,$rect.Y,$d,$d,180,90);$path.AddArc($rect.Right-$d,$rect.Y,$d,$d,270,90)
-  $path.AddArc($rect.Right-$d,$rect.Bottom-$d,$d,$d,0,90);$path.AddArc($rect.X,$rect.Bottom-$d,$d,$d,90,90);$path.CloseFigure()
-  $active=($eventArgs.Index -eq $sender.SelectedIndex)
-  $brush=New-Object System.Drawing.SolidBrush($(if($active){[System.Drawing.Color]::FromArgb(47,91,151)}else{[System.Drawing.Color]::FromArgb(35,42,54)}))
-  $pen=New-Object System.Drawing.Pen($(if($active){[System.Drawing.Color]::FromArgb(105,166,255)}else{[System.Drawing.Color]::FromArgb(76,91,113)}),1)
-  $g.FillPath($brush,$path);$g.DrawPath($pen,$path)
-  [System.Windows.Forms.TextRenderer]::DrawText($g,$sender.TabPages[$eventArgs.Index].Text,$sender.Font,$eventArgs.Bounds,[System.Drawing.Color]::FromArgb(235,240,248),[System.Windows.Forms.TextFormatFlags]::HorizontalCenter -bor [System.Windows.Forms.TextFormatFlags]::VerticalCenter -bor [System.Windows.Forms.TextFormatFlags]::SingleLine)
-  $pen.Dispose();$brush.Dispose();$path.Dispose()
-})
+$tabs.Font=New-Object System.Drawing.Font('Segoe UI',10)
 $script:Form.Controls.Add($tabs)
 function New-Tab([string]$Name) {
   $page=New-Object System.Windows.Forms.TabPage
@@ -595,12 +576,6 @@ function New-Button([string]$Text,[int]$X,[int]$Y,[int]$Width=190) {
   $control.FlatStyle='Flat';$control.FlatAppearance.BorderColor=[System.Drawing.Color]::FromArgb(72,88,110)
   $control.BackColor=[System.Drawing.Color]::FromArgb(45,57,74);$control.ForeColor=[System.Drawing.Color]::White
   $control.Font=New-Object System.Drawing.Font('Segoe UI Semibold',9)
-  $shape=New-Object System.Drawing.Drawing2D.GraphicsPath;$d=12
-  $shape.AddArc(0,0,$d,$d,180,90);$shape.AddArc($Width-$d,0,$d,$d,270,90);$shape.AddArc($Width-$d,38-$d,$d,$d,0,90);$shape.AddArc(0,38-$d,$d,$d,90,90);$shape.CloseFigure()
-  $control.Region=New-Object System.Drawing.Region($shape);$shape.Dispose()
-  $control.FlatAppearance.BorderSize=1
-  $control.FlatAppearance.MouseOverBackColor=[System.Drawing.Color]::FromArgb(55,72,96)
-  $control.FlatAppearance.MouseDownBackColor=[System.Drawing.Color]::FromArgb(37,99,170)
   return $control
 }
 $overviewTab=New-Tab 'Overview'
