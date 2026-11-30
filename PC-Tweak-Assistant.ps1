@@ -635,7 +635,7 @@ function New-InfoCard([string]$Caption,[string]$Key,[int]$X,[int]$Y,[int]$Width=
 [void](New-InfoCard 'Graphics card' 'GPU' 24 365 330)
 $refreshDashboard=New-Button 'Refresh dashboard' 24 484 190
 $overviewTab.Controls.Add($refreshDashboard)
-$overviewTab.Controls.Add((New-Label "The dashboard reads local Windows information only. It does not send a report.`r`nشكراً لاستخدامكم التطبيق" 24 530 1000 40 9))
+$overviewTab.Controls.Add((New-Label -Text 'The dashboard reads local Windows information only. It does not send a report. Thanks for using Tweak ybx.' -X 24 -Y 530 -Width 1000 -Height 40 -Size 9))
 function Update-Dashboard {
   try {
     $os=Get-CimInstance Win32_OperatingSystem
