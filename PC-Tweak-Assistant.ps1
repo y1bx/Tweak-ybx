@@ -696,9 +696,10 @@ function Set-CatalogGridLayout {
   $scale=$script:CatalogZoom/100.0
   $tileHeight=[Math]::Max(34,[int][Math]::Round(48*$scale))
   $rowHeight=$tileHeight+6
-  $columns=[Math]::Max(1,[int][Math]::Floor($availableWidth/(144*$scale)))
+  $columns=[Math]::Max(1,[int][Math]::Floor($availableWidth/[Math]::Max(140,(144*$scale))))
   $cellWidth=[int][Math]::Floor($availableWidth/$columns)
-  $tileWidth=[Math]::Max(96,[Math]::Min([int][Math]::Round(160*$scale),$cellWidth-8))
+  $minimumTileWidth=[Math]::Min(132,[Math]::Max(96,$cellWidth-8))
+  $tileWidth=[Math]::Max($minimumTileWidth,[Math]::Min([int][Math]::Round(160*$scale),$cellWidth-8))
   $left=[int][Math]::Floor(($cellWidth-$tileWidth)/2)
   $tileIndex=0
   foreach($tile in $script:CatalogGrid.Controls) {
@@ -735,9 +736,10 @@ function Render-AppCatalog {
   $scale=$script:CatalogZoom/100.0
   $tileHeight=[Math]::Max(34,[int][Math]::Round(48*$scale))
   $iconSize=[Math]::Max(16,[int][Math]::Round(24*$scale))
+  $tileFontSize=[Math]::Max(7,[Math]::Round(9*$scale,1))
   foreach($app in $visible) {
     $tile=New-Button $app.Name 0 0 136
-    $tile.Size=New-Object System.Drawing.Size(136,$tileHeight);$tile.AutoEllipsis=$true;$tile.TextImageRelation=[System.Windows.Forms.TextImageRelation]::ImageBeforeText;$tile.ImageAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.TextAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.Padding=New-Object System.Windows.Forms.Padding(6,2,3,2);$tile.Tag=$app;$tile.Image=New-AppPlaceholder $app.Name $iconSize
+    $tile.Size=New-Object System.Drawing.Size(136,$tileHeight);$tile.Font=New-Object System.Drawing.Font('Segoe UI',[single]$tileFontSize);$tile.AutoEllipsis=$true;$tile.TextImageRelation=[System.Windows.Forms.TextImageRelation]::ImageBeforeText;$tile.ImageAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.TextAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.Padding=New-Object System.Windows.Forms.Padding(6,2,3,2);$tile.Tag=$app;$tile.Image=New-AppPlaceholder $app.Name $iconSize
     $tile.Add_MouseWheel({param($sender,$eventArgs)Invoke-CatalogWheel $sender $eventArgs})
     if($script:CatalogSelected.ContainsKey($app.Key)){$tile.BackColor=[Drawing.Color]::FromArgb(44,91,150)}
   $tooltip=[string]$app.Description;if($tooltip.Length -gt 180){$tooltip=$tooltip.Substring(0,177)+'...'};if($app.Foss){$tooltip+=' (Free and open source software.)'}
@@ -908,7 +910,22 @@ $header.Controls.Add($subtitle)
 
 $tabs=New-Object System.Windows.Forms.TabControl
 $tabs.Location=New-Object System.Drawing.Point(18,130);$tabs.Size=New-Object System.Drawing.Size(1128,602);$tabs.Anchor='Top,Bottom,Left,Right'
-$tabs.Font=New-Object System.Drawing.Font('Segoe UI',10)
+$tabs.Font=New-Object System.Drawing.Font('Segoe UI',9)
+$tabs.DrawMode=[System.Windows.Forms.TabDrawMode]::OwnerDrawFixed;$tabs.SizeMode=[System.Windows.Forms.TabSizeMode]::Fixed;$tabs.ItemSize=New-Object System.Drawing.Size(78,27)
+$script:TabFont=New-Object System.Drawing.Font('Segoe UI',8.5)
+$script:TabSelectedFont=New-Object System.Drawing.Font('Segoe UI Semibold',8.5,[System.Drawing.FontStyle]::Bold)
+$tabs.Add_DrawItem({
+  param($sender,$eventArgs)
+  $page=$sender.TabPages[$eventArgs.Index];$rect=$eventArgs.Bounds
+  $selected=($sender.SelectedIndex -eq $eventArgs.Index)
+  $color=[Drawing.Color]::FromArgb(45,57,74);if($selected){$color=[Drawing.Color]::FromArgb(37,99,170)}
+  $brush=New-Object Drawing.SolidBrush($color);$eventArgs.Graphics.FillRectangle($brush,$rect);$brush.Dispose()
+  $textBrush=New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(240,244,250))
+  $format=New-Object Drawing.StringFormat;$format.Alignment=[Drawing.StringAlignment]::Center;$format.LineAlignment=[Drawing.StringAlignment]::Center
+  $font=$script:TabFont;if($selected){$font=$script:TabSelectedFont}
+  $eventArgs.Graphics.DrawString($page.Text,$font,$textBrush,$rect,$format)
+  $format.Dispose();$textBrush.Dispose()
+})
 $script:Form.Controls.Add($tabs)
 function New-Tab([string]$Name) {
   $page=New-Object System.Windows.Forms.TabPage
@@ -1009,31 +1026,35 @@ $installTab.Controls.Add($script:CatalogSearch)
 $script:CatalogResultsLabel=New-Label 'Loading catalog...' 394 49 500 24 9
 $installTab.Controls.Add($script:CatalogResultsLabel)
 $script:CatalogZoomOutButton=New-Button '-' 0 42 34
-$script:CatalogZoomLabel=New-Label '100%' 0 48 42 22 9
-$script:CatalogZoomInButton=New-Button '+' 0 42 34
+$script:CatalogZoomOutButton.Size=New-Object System.Drawing.Size(26,26);$script:CatalogZoomOutButton.Text='−'
+$script:CatalogZoomLabel=New-Label '100%' 0 48 40 20 8
+$script:CatalogZoomInButton=New-Button '+' 0 42 26;$script:CatalogZoomInButton.Size=New-Object System.Drawing.Size(26,26)
 foreach($zoomControl in @($script:CatalogZoomOutButton,$script:CatalogZoomLabel,$script:CatalogZoomInButton)){$zoomControl.Anchor='Top,Left';$installTab.Controls.Add($zoomControl)}
 function Set-CatalogZoomControlLayout {
   if(-not $script:CatalogZoomOutButton){return}
-  $zoomX=[Math]::Max(0,$installTab.ClientSize.Width-134)
-  $script:CatalogZoomOutButton.Location=New-Object System.Drawing.Point($zoomX,42)
-  $script:CatalogZoomLabel.Location=New-Object System.Drawing.Point(($zoomX+40),48)
-  $script:CatalogZoomInButton.Location=New-Object System.Drawing.Point(($zoomX+88),42)
+  $zoomX=[Math]::Max(0,$installTab.ClientSize.Width-104)
+  $script:CatalogZoomOutButton.Location=New-Object System.Drawing.Point($zoomX,43)
+  $script:CatalogZoomLabel.Location=New-Object System.Drawing.Point(($zoomX+30),47)
+  $script:CatalogZoomInButton.Location=New-Object System.Drawing.Point(($zoomX+74),43)
   $script:CatalogResultsLabel.Width=[Math]::Max(120,($zoomX-404))
 }
-$installTab.Add_SizeChanged({Set-CatalogZoomControlLayout})
-$script:Form.Add_Shown({Set-CatalogZoomControlLayout})
 $script:CatalogZoomOutButton.Add_Click({Set-CatalogZoom -10})
 $script:CatalogZoomInButton.Add_Click({Set-CatalogZoom 10})
 $categoryFlow=New-Object System.Windows.Forms.FlowLayoutPanel
-$categoryFlow.Location=New-Object System.Drawing.Point(20,79);$categoryFlow.Size=New-Object System.Drawing.Size(1050,43);$categoryFlow.Anchor='Top,Left,Right';$categoryFlow.WrapContents=$false;$categoryFlow.AutoScroll=$false;$categoryFlow.FlowDirection='LeftToRight'
+$categoryFlow.Location=New-Object System.Drawing.Point(20,79);$categoryFlow.Size=New-Object System.Drawing.Size(1050,43);$categoryFlow.Anchor='Top,Left';$categoryFlow.WrapContents=$false;$categoryFlow.AutoScroll=$false;$categoryFlow.FlowDirection='LeftToRight'
 $installTab.Controls.Add($categoryFlow)
+function Set-CatalogCategoryLayout {
+  if($categoryFlow){$categoryFlow.Width=[Math]::Max(860,[Math]::Min(1050,$installTab.ClientSize.Width-40))}
+}
+$installTab.Add_SizeChanged({Set-CatalogZoomControlLayout;Set-CatalogCategoryLayout})
+$script:Form.Add_Shown({Set-CatalogZoomControlLayout;Set-CatalogCategoryLayout})
 $script:CatalogCategoryButtons=@{}
 $script:CatalogCategories=@('All','Browsers','Communications','Development','Document','Games','Microsoft Tools','Multimedia Tools','Pro Tools','Selfhosted Tools','Utilities')
 foreach($category in $script:CatalogCategories) {
   $categoryLabel=$category
   switch($category){'Communications'{$categoryLabel='Comms'};'Document'{$categoryLabel='Documents'};'Microsoft Tools'{$categoryLabel='MS Tools'};'Multimedia Tools'{$categoryLabel='Multimedia'};'Selfhosted Tools'{$categoryLabel='Selfhosted'}}
-  $catButton=New-Button $categoryLabel 0 0 ([Math]::Max(74,[Math]::Min(122,($categoryLabel.Length*6+18))))
-  $catButton.Height=30;$catButton.Tag=$category
+  $catButton=New-Button $categoryLabel 0 0 ([Math]::Max(74,[Math]::Min(100,($categoryLabel.Length*6+20))))
+  $catButton.Height=30;$catButton.Font=New-Object System.Drawing.Font('Segoe UI',8);$catButton.AutoEllipsis=$true;$catButton.Margin=New-Object System.Windows.Forms.Padding(2,3,2,3);$catButton.Tag=$category
   $catButton.Add_Click({
     param($sender,$eventArgs)
     $script:CatalogCategory=[string]$sender.Tag
