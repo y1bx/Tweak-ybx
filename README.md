@@ -98,7 +98,7 @@ Lists current-user `Run` registry entries and Startup-folder shortcuts. Selected
 
 ### System
 
-Confirmed shortcuts open Windows Startup apps, Windows Update, Power, Display, Default apps, and **Adjust the appearance and performance of Windows**. Opening these pages does not apply settings by itself.
+Confirmed shortcuts open Windows Startup apps, Windows Update, Power, Display, Default apps, **Adjust the appearance and performance of Windows**, BitLocker management, Windows Services, and Network Connections. The BitLocker shortcut only opens Windows controls; Tweak ybx does not decrypt drives or remove recovery protectors. The Services and Network shortcuts are review-only; changing services or disabling IPv6 can break Windows features or connectivity.
 
 ### Tools
 
