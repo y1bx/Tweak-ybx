@@ -907,9 +907,8 @@ $categoryFlow=New-Object System.Windows.Forms.FlowLayoutPanel
 $categoryFlow.Location=New-Object System.Drawing.Point(20,79);$categoryFlow.Size=New-Object System.Drawing.Size(1050,43);$categoryFlow.WrapContents=$false;$categoryFlow.AutoScroll=$true;$categoryFlow.FlowDirection='LeftToRight'
 $installTab.Controls.Add($categoryFlow)
 $script:CatalogCategoryButtons=@{}
-$script:CatalogCategories=@('All')
-foreach($catalogEntry in $script:Catalog){$categoryProperty=$catalogEntry.PSObject.Properties['Category'];if($categoryProperty -and $categoryProperty.Value -and $script:CatalogCategories -notcontains [string]$categoryProperty.Value){$script:CatalogCategories+=([string]$categoryProperty.Value)}}
-foreach($category in @($script:CatalogCategories | Sort-Object -Unique)) {
+$script:CatalogCategories=@('All','Browsers','Communications','Development','Document','Games','Microsoft Tools','Multimedia Tools','Pro Tools','Selfhosted Tools','Utilities')
+foreach($category in $script:CatalogCategories) {
   $catButton=New-Button $category 0 0 ([Math]::Max(74,[Math]::Min(132,($category.Length*7+24))))
   $catButton.Height=30;$catButton.Tag=$category
   $catButton.Add_Click({
