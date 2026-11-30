@@ -560,6 +560,7 @@ $tabs.Font=New-Object System.Drawing.Font('Segoe UI Semibold',10)
 $tabs.DrawMode=[System.Windows.Forms.TabDrawMode]::OwnerDrawFixed
 $tabs.ItemSize=New-Object System.Drawing.Size(94,34)
 $tabs.SizeMode=[System.Windows.Forms.TabSizeMode]::Fixed
+$tabs.BackColor=[System.Drawing.Color]::FromArgb(22,26,34)
 $tabs.Add_DrawItem({
   param($sender,$eventArgs)
   $g=$eventArgs.Graphics;$g.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
@@ -572,10 +573,8 @@ $tabs.Add_DrawItem({
   $brush=New-Object System.Drawing.SolidBrush($(if($active){[System.Drawing.Color]::FromArgb(47,91,151)}else{[System.Drawing.Color]::FromArgb(35,42,54)}))
   $pen=New-Object System.Drawing.Pen($(if($active){[System.Drawing.Color]::FromArgb(105,166,255)}else{[System.Drawing.Color]::FromArgb(76,91,113)}),1)
   $g.FillPath($brush,$path);$g.DrawPath($pen,$path)
-  $textBrush=New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(235,240,248))
-  $fmt=New-Object System.Drawing.StringFormat;$fmt.Alignment=[System.Drawing.StringAlignment]::Center;$fmt.LineAlignment=[System.Drawing.StringAlignment]::Center
-  $g.DrawString($sender.TabPages[$eventArgs.Index].Text,$sender.Font,$textBrush,$eventArgs.Bounds,$fmt)
-  $fmt.Dispose();$textBrush.Dispose();$pen.Dispose();$brush.Dispose();$path.Dispose()
+  [System.Windows.Forms.TextRenderer]::DrawText($g,$sender.TabPages[$eventArgs.Index].Text,$sender.Font,$eventArgs.Bounds,[System.Drawing.Color]::FromArgb(235,240,248),[System.Windows.Forms.TextFormatFlags]::HorizontalCenter -bor [System.Windows.Forms.TextFormatFlags]::VerticalCenter -bor [System.Windows.Forms.TextFormatFlags]::SingleLine)
+  $pen.Dispose();$brush.Dispose();$path.Dispose()
 })
 $script:Form.Controls.Add($tabs)
 function New-Tab([string]$Name) {
@@ -599,14 +598,9 @@ function New-Button([string]$Text,[int]$X,[int]$Y,[int]$Width=190) {
   $shape=New-Object System.Drawing.Drawing2D.GraphicsPath;$d=12
   $shape.AddArc(0,0,$d,$d,180,90);$shape.AddArc($Width-$d,0,$d,$d,270,90);$shape.AddArc($Width-$d,38-$d,$d,$d,0,90);$shape.AddArc(0,38-$d,$d,$d,90,90);$shape.CloseFigure()
   $control.Region=New-Object System.Drawing.Region($shape);$shape.Dispose()
-  $control.Add_Paint({
-    param($sender,$eventArgs)
-    $g=$eventArgs.Graphics;$g.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-    $rect=New-Object System.Drawing.Rectangle(0,0,$sender.Width-1,$sender.Height-1)
-    $path=New-Object System.Drawing.Drawing2D.GraphicsPath;$d=12
-    $path.AddArc($rect.X,$rect.Y,$d,$d,180,90);$path.AddArc($rect.Right-$d,$rect.Y,$d,$d,270,90);$path.AddArc($rect.Right-$d,$rect.Bottom-$d,$d,$d,0,90);$path.AddArc($rect.X,$rect.Bottom-$d,$d,$d,90,90);$path.CloseFigure()
-    $p=New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(86,112,145));$g.DrawPath($p,$path);$p.Dispose();$path.Dispose()
-  })
+  $control.FlatAppearance.BorderSize=1
+  $control.FlatAppearance.MouseOverBackColor=[System.Drawing.Color]::FromArgb(55,72,96)
+  $control.FlatAppearance.MouseDownBackColor=[System.Drawing.Color]::FromArgb(37,99,170)
   return $control
 }
 $overviewTab=New-Tab 'Overview'
