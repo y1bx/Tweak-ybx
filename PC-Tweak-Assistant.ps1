@@ -923,7 +923,8 @@ $tabs.Add_DrawItem({
   $textBrush=New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(240,244,250))
   $format=New-Object Drawing.StringFormat;$format.Alignment=[Drawing.StringAlignment]::Center;$format.LineAlignment=[Drawing.StringAlignment]::Center
   $font=$script:TabFont;if($selected){$font=$script:TabSelectedFont}
-  $eventArgs.Graphics.DrawString($page.Text,$font,$textBrush,$rect,$format)
+  $layoutRect=[System.Drawing.RectangleF]::new([single]$rect.X,[single]$rect.Y,[single]$rect.Width,[single]$rect.Height)
+  $eventArgs.Graphics.DrawString($page.Text,$font,$textBrush,$layoutRect,$format)
   $format.Dispose();$textBrush.Dispose()
 })
 $script:Form.Controls.Add($tabs)
