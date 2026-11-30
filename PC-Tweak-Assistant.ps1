@@ -1026,7 +1026,7 @@ $installTab.Controls.Add($script:CatalogSearch)
 $script:CatalogResultsLabel=New-Label 'Loading catalog...' 394 49 500 24 9
 $installTab.Controls.Add($script:CatalogResultsLabel)
 $script:CatalogZoomOutButton=New-Button '-' 0 42 34
-$script:CatalogZoomOutButton.Size=New-Object System.Drawing.Size(26,26);$script:CatalogZoomOutButton.Text='−'
+$script:CatalogZoomOutButton.Size=New-Object System.Drawing.Size(26,26);$script:CatalogZoomOutButton.Text='-'
 $script:CatalogZoomLabel=New-Label '100%' 0 48 40 20 8
 $script:CatalogZoomInButton=New-Button '+' 0 42 26;$script:CatalogZoomInButton.Size=New-Object System.Drawing.Size(26,26)
 foreach($zoomControl in @($script:CatalogZoomOutButton,$script:CatalogZoomLabel,$script:CatalogZoomInButton)){$zoomControl.Anchor='Top,Left';$installTab.Controls.Add($zoomControl)}
