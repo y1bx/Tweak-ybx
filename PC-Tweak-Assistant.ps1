@@ -797,13 +797,19 @@ $powerButton=New-Button 'Power settings' 436 90 190
 $displayButton=New-Button 'Display settings' 642 90 190
 $browserButton=New-Button 'Default browser' 848 90 150
 $appearanceButton=New-Button 'Performance options' 24 150 220
-$systemTab.Controls.AddRange([System.Windows.Forms.Control[]]@($startupButton,$updateButton,$powerButton,$displayButton,$browserButton,$appearanceButton))
+$bitlockerButton=New-Button 'BitLocker settings' 24 210 220
+$servicesButton=New-Button 'Windows Services' 266 210 220
+$networkButton=New-Button 'Network adapters' 508 210 220
+$systemTab.Controls.AddRange([System.Windows.Forms.Control[]]@($startupButton,$updateButton,$powerButton,$displayButton,$browserButton,$appearanceButton,$bitlockerButton,$servicesButton,$networkButton))
 $startupButton.Add_Click({Open-SettingsAfterConfirm 'Open Startup apps' 'Opens the Windows page where you can review which apps start with Windows. No startup item is changed here.' 'ms-settings:startupapps' 'Opened Startup apps settings.'})
 $updateButton.Add_Click({Open-SettingsAfterConfirm 'Open Windows Update' 'Opens the Windows Update page. No update is installed by opening this page.' 'ms-settings:windowsupdate' 'Opened Windows Update settings.'})
 $powerButton.Add_Click({Open-SettingsAfterConfirm 'Open Power settings' 'Opens Windows power and sleep options. No power setting is changed by opening this page.' 'ms-settings:powersleep' 'Opened Power settings.'})
 $displayButton.Add_Click({Open-SettingsAfterConfirm 'Open Display settings' 'Opens Windows display options. No display setting is changed by opening this page.' 'ms-settings:display' 'Opened Display settings.'})
 $browserButton.Add_Click({Open-SettingsAfterConfirm 'Open Default apps' 'Opens Windows default app settings so you can choose your preferred browser.' 'ms-settings:defaultapps' 'Opened default app settings.'})
 $appearanceButton.Add_Click({if(Confirm-Action 'Adjust visual performance' 'Opens Windows Performance Options, where you can adjust animations, shadows, and other visual effects yourself. This button does not change them.') {Start-Process 'SystemPropertiesPerformance.exe';Set-Status 'Opened Windows Performance Options.'}})
+$bitlockerButton.Add_Click({if(Confirm-Action 'Review BitLocker settings' 'Opens the Windows drive-encryption management page. Tweak ybx will not decrypt drives or remove recovery protectors. Decryption can expose your files if the device is lost.') {Start-Process 'control.exe' -ArgumentList '/name Microsoft.BitLockerDriveEncryption';Set-Status 'Opened BitLocker management.'}})
+$servicesButton.Add_Click({if(Confirm-Action 'Review Windows services' 'Opens the Services console for review. Changing Windows services can disable updates, networking, audio, printing, or sign-in. Tweak ybx does not change any service here.') {Start-Process 'services.msc';Set-Status 'Opened Windows Services.'}})
+$networkButton.Add_Click({if(Confirm-Action 'Review network adapters' 'Opens Network Connections. Disabling IPv6 or changing adapter properties can disrupt internet access, VPNs, or local network features. Tweak ybx does not change adapter settings here.') {Start-Process 'ncpa.cpl';Set-Status 'Opened Network Connections.'}})
 
 $toolsTab=New-Tab 'Tools'
 $toolsTab.Controls.Add((New-Label 'Optional utilities from their publishers. Tweak ybx opens the official download page; you choose whether to download or install.' 24 24 1000 52 11))
