@@ -591,26 +591,28 @@ function Get-InstalledApps {
   } catch { }
   return @($results | Sort-Object Name,Type)
 }
-function New-AppPlaceholder([string]$Name) {
-  $image=New-Object System.Drawing.Bitmap(24,24);$graphics=[System.Drawing.Graphics]::FromImage($image)
+function New-AppPlaceholder([string]$Name,[int]$Size=24) {
+  $Size=[Math]::Max(16,$Size)
+  $image=New-Object System.Drawing.Bitmap($Size,$Size);$graphics=[System.Drawing.Graphics]::FromImage($image)
   try {
     $graphics.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $seed=$Name.GetHashCode() -band 0x7fffffff;$color=[System.Drawing.Color]::FromArgb(255,(55+($seed -band 63)),(100+(($seed -shr 3) -band 63)),(165+(($seed -shr 7) -band 63)))
-    $backgroundBrush=New-Object System.Drawing.SolidBrush($color);$graphics.FillEllipse($backgroundBrush,0,0,23,23);$backgroundBrush.Dispose()
+    $backgroundBrush=New-Object System.Drawing.SolidBrush($color);$graphics.FillEllipse($backgroundBrush,0,0,($Size-1),($Size-1));$backgroundBrush.Dispose()
     $letters=($Name -replace '[^A-Za-z0-9]','').ToUpperInvariant();if($letters.Length -gt 2){$letters=$letters.Substring(0,2)};if(-not $letters){$letters='APP'}
-    $font=New-Object System.Drawing.Font('Segoe UI Semibold',7,[System.Drawing.FontStyle]::Bold);$brush=New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
-    $graphics.DrawString($letters,$font,$brush,(New-Object System.Drawing.RectangleF(1,4,22,16)))
+    $fontSize=[Math]::Max(6,[Math]::Round($Size*0.29,1));$font=New-Object System.Drawing.Font('Segoe UI Semibold',$fontSize,[System.Drawing.FontStyle]::Bold);$brush=New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
+    $graphics.DrawString($letters,$font,$brush,(New-Object System.Drawing.RectangleF(1,($Size*0.16),($Size-2),($Size*0.68))))
     $font.Dispose();$brush.Dispose()
   } finally { $graphics.Dispose() }
   return $image
 }
 function Request-AppIcon($App,$Tile) {
+  $iconSize=[Math]::Max(16,[int][Math]::Round(24*$script:CatalogZoom/100.0))
   $cacheDir=Join-Path $script:StateDir 'AppIcons'
   try { New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null } catch { return }
   $md5=[Security.Cryptography.MD5]::Create();$hash=[BitConverter]::ToString($md5.ComputeHash([Text.Encoding]::UTF8.GetBytes([string]$App.Key))).Replace('-','');$md5.Dispose()
   $cacheFile=Join-Path $cacheDir ($hash+'.bin')
   if(Test-Path -LiteralPath $cacheFile) {
-    try { $stream=[IO.File]::OpenRead($cacheFile);$source=[Drawing.Image]::FromStream($stream);$copy=New-Object Drawing.Bitmap($source,24,24);$source.Dispose();$stream.Dispose();if(-not $Tile.IsDisposed){$old=$Tile.Image;$Tile.Image=$copy;if($old){$old.Dispose()}};return } catch { }
+    try { $stream=[IO.File]::OpenRead($cacheFile);$source=[Drawing.Image]::FromStream($stream);$copy=New-Object Drawing.Bitmap($source,$iconSize,$iconSize);$source.Dispose();$stream.Dispose();if(-not $Tile.IsDisposed){$old=$Tile.Image;$Tile.Image=$copy;if($old){$old.Dispose()}};return } catch { }
   }
   if($script:RequestedIcons.ContainsKey([string]$App.Key)){return}
   $script:RequestedIcons[[string]$App.Key]=$true
@@ -623,7 +625,7 @@ function Request-AppIcon($App,$Tile) {
       try {
         if($eventArgs.Error -or $eventArgs.Cancelled -or -not $eventArgs.Result -or $eventArgs.Result.Length -lt 16){return}
         [IO.File]::WriteAllBytes($cacheRef,$eventArgs.Result)
-        $mem=[IO.MemoryStream]::new($eventArgs.Result);$source=[Drawing.Image]::FromStream($mem);$copy=New-Object Drawing.Bitmap($source,24,24);$source.Dispose();$mem.Dispose()
+        $mem=[IO.MemoryStream]::new($eventArgs.Result);$source=[Drawing.Image]::FromStream($mem);$size=[Math]::Max(16,[int][Math]::Round(24*$script:CatalogZoom/100.0));$copy=New-Object Drawing.Bitmap($source,$size,$size);$source.Dispose();$mem.Dispose()
         if($script:CatalogGrid -and -not $script:CatalogGrid.IsDisposed){$invoke={if($script:CatalogGrid -and -not $script:CatalogGrid.IsDisposed){foreach($candidate in $script:CatalogGrid.Controls){if($candidate.Tag -and [string]$candidate.Tag.Key -eq $keyRef){$old=$candidate.Image;$candidate.Image=$copy;if($old){$old.Dispose()};break}}}}.GetNewClosure();$null=$script:CatalogGrid.BeginInvoke([Action]$invoke)}
       } catch { } finally { $sender.Dispose() }
     }.GetNewClosure()
@@ -643,23 +645,48 @@ function Load-VisibleCatalogIcons {
   $viewport=New-Object System.Drawing.Rectangle(0,0,$script:CatalogGrid.ClientSize.Width,$script:CatalogGrid.ClientSize.Height)
   foreach($tile in $script:CatalogGrid.Controls){if($tile.Bounds.IntersectsWith($viewport)){Request-AppIcon $tile.Tag $tile}}
 }
+function Set-CatalogZoom([int]$Delta) {
+  $newZoom=[Math]::Max(70,[Math]::Min(150,$script:CatalogZoom+$Delta))
+  if($newZoom -eq $script:CatalogZoom){return}
+  $oldScroll=0;if($script:CatalogGrid){$oldScroll=-$script:CatalogGrid.AutoScrollPosition.Y}
+  $script:CatalogZoom=$newZoom
+  if($script:CatalogZoomLabel){$script:CatalogZoomLabel.Text=('{0}%' -f $newZoom)}
+  Render-AppCatalog
+  if($script:CatalogGrid){$maximum=[Math]::Max(0,$script:CatalogGrid.VerticalScroll.Maximum-$script:CatalogGrid.VerticalScroll.LargeChange+1);$script:CatalogGrid.AutoScrollPosition=New-Object System.Drawing.Point(0,[Math]::Min($oldScroll,$maximum));Load-VisibleCatalogIcons}
+}
+function Invoke-CatalogWheel($Sender,$EventArgs) {
+  if(([System.Windows.Forms.Control]::ModifierKeys -band [System.Windows.Forms.Keys]::Control) -ne 0) {
+    if($EventArgs.Delta -gt 0){Set-CatalogZoom 10}else{Set-CatalogZoom -10}
+    return
+  }
+  if($Sender -is [System.Windows.Forms.Button]) {
+    $grid=$script:CatalogGrid;$scrollY=-$grid.AutoScrollPosition.Y
+    $maximum=[Math]::Max(0,$grid.VerticalScroll.Maximum-$grid.VerticalScroll.LargeChange+1)
+    $rowHeight=[Math]::Max(36,[int][Math]::Round(54*$script:CatalogZoom/100.0))
+    $target=[Math]::Max(0,[Math]::Min($maximum,$scrollY-[int]($EventArgs.Delta/120)*$rowHeight))
+    $grid.AutoScrollPosition=New-Object System.Drawing.Point(0,$target)
+  }
+}
 function Set-CatalogGridLayout {
   if(-not $script:CatalogGrid){return}
   $availableWidth=[Math]::Max(120,$script:CatalogGrid.ClientSize.Width-22)
-  $columns=[Math]::Max(1,[int][Math]::Floor($availableWidth/144))
+  $scale=$script:CatalogZoom/100.0
+  $tileHeight=[Math]::Max(34,[int][Math]::Round(48*$scale))
+  $rowHeight=$tileHeight+6
+  $columns=[Math]::Max(1,[int][Math]::Floor($availableWidth/(144*$scale)))
   $cellWidth=[int][Math]::Floor($availableWidth/$columns)
-  $tileWidth=[Math]::Max(110,[Math]::Min(160,$cellWidth-8))
+  $tileWidth=[Math]::Max(96,[Math]::Min([int][Math]::Round(160*$scale),$cellWidth-8))
   $left=[int][Math]::Floor(($cellWidth-$tileWidth)/2)
   $tileIndex=0
   foreach($tile in $script:CatalogGrid.Controls) {
-    $tile.Width=$tileWidth
-    $tileY=[int][Math]::Floor($tileIndex/[double]$columns)*54
+    $tile.Size=New-Object System.Drawing.Size($tileWidth,$tileHeight)
+    $tileY=[int][Math]::Floor($tileIndex/[double]$columns)*$rowHeight
     $tileX=$left+($tileIndex%$columns)*$cellWidth
     $tile.Location=New-Object System.Drawing.Point($tileX,$tileY)
     $tileIndex++
   }
   $rows=[Math]::Ceiling($tileIndex/[double]$columns)
-  $script:CatalogGrid.AutoScrollMinSize=New-Object System.Drawing.Size(0,[Math]::Max(0,($rows*54)+6))
+  $script:CatalogGrid.AutoScrollMinSize=New-Object System.Drawing.Size(0,[Math]::Max(0,($rows*$rowHeight)+6))
 }
 function Render-AppCatalog {
   if(-not $script:CatalogGrid -or -not $script:Catalog){return}
@@ -674,10 +701,13 @@ function Render-AppCatalog {
     (-not $script:CatalogInstalledOnly -or $installedNames -contains $_.Name)
   })
   $script:CatalogGrid.AutoScrollPosition=New-Object System.Drawing.Point(0,0)
+  $scale=$script:CatalogZoom/100.0
+  $tileHeight=[Math]::Max(34,[int][Math]::Round(48*$scale))
+  $iconSize=[Math]::Max(16,[int][Math]::Round(24*$scale))
   foreach($app in $visible) {
     $tile=New-Button $app.Name 0 0 136
-    $tile.Size=New-Object System.Drawing.Size(136,48);$tile.AutoEllipsis=$true;$tile.TextImageRelation=[System.Windows.Forms.TextImageRelation]::ImageBeforeText;$tile.ImageAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.TextAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.Padding=New-Object System.Windows.Forms.Padding(6,2,3,2);$tile.Tag=$app;$tile.Image=New-AppPlaceholder $app.Name
-    $tile.Add_MouseWheel({param($sender,$eventArgs)$grid=$script:CatalogGrid;$scrollY=-$grid.AutoScrollPosition.Y;$maximum=[Math]::Max(0,$grid.VerticalScroll.Maximum-$grid.VerticalScroll.LargeChange+1);$target=[Math]::Max(0,[Math]::Min($maximum,$scrollY-[int]($eventArgs.Delta/120)*54));$grid.AutoScrollPosition=New-Object System.Drawing.Point(0,$target)})
+    $tile.Size=New-Object System.Drawing.Size(136,$tileHeight);$tile.AutoEllipsis=$true;$tile.TextImageRelation=[System.Windows.Forms.TextImageRelation]::ImageBeforeText;$tile.ImageAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.TextAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.Padding=New-Object System.Windows.Forms.Padding(6,2,3,2);$tile.Tag=$app;$tile.Image=New-AppPlaceholder $app.Name $iconSize
+    $tile.Add_MouseWheel({param($sender,$eventArgs)Invoke-CatalogWheel $sender $eventArgs})
     if($script:CatalogSelected.ContainsKey($app.Key)){$tile.BackColor=[Drawing.Color]::FromArgb(44,91,150)}
   $tooltip=[string]$app.Description;if($tooltip.Length -gt 180){$tooltip=$tooltip.Substring(0,177)+'...'};if($app.Foss){$tooltip+=' (Free and open source software.)'}
     if($tooltip){$script:CatalogTips.SetToolTip($tile,$tooltip)}
@@ -940,13 +970,20 @@ try {
   }
 } catch {$script:Catalog=@()}
 if(-not $script:Catalog.Count){$installTab.Controls.Add((New-Label 'The app catalog is missing. Download the project ZIP or use the GitHub one-line launcher while online.' 20 46 1000 30 10))}
-$script:CatalogSelected=@{};$script:CatalogCategory='All';$script:CatalogInstalledOnly=$false;$script:RequestedIcons=@{}
+$script:CatalogSelected=@{};$script:CatalogCategory='All';$script:CatalogInstalledOnly=$false;$script:RequestedIcons=@{};$script:CatalogZoom=100
 $script:CatalogSearch=New-Object System.Windows.Forms.TextBox
 $script:CatalogSearch.Location=New-Object System.Drawing.Point(20,45);$script:CatalogSearch.Size=New-Object System.Drawing.Size(360,28)
 $script:CatalogSearch.BackColor=[Drawing.Color]::FromArgb(35,42,54);$script:CatalogSearch.ForeColor=[Drawing.Color]::White
 $installTab.Controls.Add($script:CatalogSearch)
 $script:CatalogResultsLabel=New-Label 'Loading catalog...' 394 49 500 24 9
 $installTab.Controls.Add($script:CatalogResultsLabel)
+$zoomX=[Math]::Max(900,$installTab.ClientSize.Width-176)
+$zoomOutButton=New-Button '-' $zoomX 42 34
+$script:CatalogZoomLabel=New-Label '100%' ($zoomX+39) 48 48 22 9
+$zoomInButton=New-Button '+' ($zoomX+92) 42 34
+foreach($zoomControl in @($zoomOutButton,$script:CatalogZoomLabel,$zoomInButton)){$zoomControl.Anchor='Top,Right';$installTab.Controls.Add($zoomControl)}
+$zoomOutButton.Add_Click({Set-CatalogZoom -10})
+$zoomInButton.Add_Click({Set-CatalogZoom 10})
 $categoryFlow=New-Object System.Windows.Forms.FlowLayoutPanel
 $categoryFlow.Location=New-Object System.Drawing.Point(20,79);$categoryFlow.Size=New-Object System.Drawing.Size(1050,43);$categoryFlow.WrapContents=$false;$categoryFlow.AutoScroll=$true;$categoryFlow.FlowDirection='LeftToRight'
 $installTab.Controls.Add($categoryFlow)
@@ -989,11 +1026,13 @@ $script:CatalogGrid.Location=New-Object System.Drawing.Point(195,132);$script:Ca
 $script:CatalogGrid.AutoScroll=$true;$script:CatalogGrid.BackColor=[Drawing.Color]::FromArgb(23,28,37)
 $installTab.Controls.Add($script:CatalogGrid)
 $script:CatalogGrid.Add_Scroll({Load-VisibleCatalogIcons})
-$script:CatalogGrid.Add_MouseWheel({param($sender,$eventArgs)$grid=$script:CatalogGrid;$scrollY=-$grid.AutoScrollPosition.Y;$maximum=[Math]::Max(0,$grid.VerticalScroll.Maximum-$grid.VerticalScroll.LargeChange+1);$target=[Math]::Max(0,[Math]::Min($maximum,$scrollY-[int]($eventArgs.Delta/120)*54));$grid.AutoScrollPosition=New-Object System.Drawing.Point(0,$target)})
+$script:CatalogGrid.Add_MouseWheel({param($sender,$eventArgs)Invoke-CatalogWheel $sender $eventArgs})
 $script:CatalogGrid.Add_SizeChanged({Set-CatalogGridLayout;Load-VisibleCatalogIcons})
 $script:CatalogTips=New-Object System.Windows.Forms.ToolTip
 $script:CatalogTips.AutoPopDelay=12000;$script:CatalogTips.InitialDelay=450;$script:CatalogTips.ReshowDelay=100
 $script:CatalogSearch.Add_TextChanged({Render-AppCatalog})
+$script:Form.KeyPreview=$true
+$script:Form.Add_KeyDown({param($sender,$eventArgs)if(-not $eventArgs.Control){return};if($eventArgs.KeyCode -eq [System.Windows.Forms.Keys]::Add -or $eventArgs.KeyCode -eq [System.Windows.Forms.Keys]::Oemplus){Set-CatalogZoom 10;$eventArgs.Handled=$true}elseif($eventArgs.KeyCode -eq [System.Windows.Forms.Keys]::Subtract -or $eventArgs.KeyCode -eq [System.Windows.Forms.Keys]::OemMinus){Set-CatalogZoom -10;$eventArgs.Handled=$true}})
 $wingetRadio.Add_CheckedChanged({if($wingetRadio.Checked){$script:CatalogManager='WinGet'}})
 $chocoRadio.Add_CheckedChanged({if($chocoRadio.Checked){$script:CatalogManager='Chocolatey'}})
 $script:CatalogManager='WinGet'
