@@ -1,0 +1,833 @@
+﻿param([string]$ApplyOnStart, [switch]$RestoreOnStart, [switch]$CreatePointOnStart)
+
+$ErrorActionPreference = 'Stop'
+$script:StateDir = Join-Path $env:LOCALAPPDATA 'Tweak-ybx'
+$script:BackupFile = Join-Path $script:StateDir 'settings-backup.json'
+$script:StartupBackupFile = Join-Path $script:StateDir 'disabled-startup.json'
+$script:Items = @(
+  @{Key='Transparency'; Name='Disable transparency'; Description='Turns off transparent surfaces in Windows. Small visual change with little impact.'},
+  @{Key='Animations'; Name='Disable window animations'; Description='Turns off window minimize and maximize animation. The interface feels more immediate.'},
+  @{Key='Suggestions'; Name='Turn off tips and suggestions'; Description='Hides Windows app tips and suggested content. Does not turn off security alerts.'},
+  @{Key='GameCapture'; Name='Turn off background game capture'; Description='Turns off Game Bar background capture. Game clips and recordings will not be available until restored.'},
+  @{Key='VisualEffects'; Name='Reduce visual effects'; Description='Uses Windows visual-effects best performance setting. Some animations and visual polish may be reduced.'},
+  @{Key='GameMode'; Name='Enable Game Mode'; Description='Asks Windows to prioritize games while they run. Results vary by PC and game.'},
+  @{Key='Widgets'; Name='Hide Widgets taskbar button'; Description='Hides the Widgets button on Windows 11. This is a layout change and may not improve performance.'},
+  @{Key='PowerPlan'; Name='High-performance power plan'; Description='Selects Windows High performance mode when available. This can increase power use and heat.'},
+  @{Key='ConsumerFeatures'; Name='Turn off suggested consumer apps'; Description='Stops Windows from automatically suggesting some consumer apps for this account. Existing apps are not removed.'},
+  @{Key='DeliveryOptimization'; Name='Limit Delivery Optimization sharing'; Description='Turns off peer-to-peer update sharing. Windows Update still works, but may use more internet data.'},
+  @{Key='EndTask'; Name='Add End task to taskbar menu'; Description='Adds an End task command to supported Windows 11 taskbar menus. It can close apps without saving.'}
+)
+$script:PresetKeys = @{
+  'Light'=@('Transparency')
+  'Medium'=@('Transparency','Animations','Suggestions','GameCapture')
+  'High'=@('Transparency','Animations','Suggestions','GameCapture','VisualEffects','GameMode','Widgets','PowerPlan','ConsumerFeatures','DeliveryOptimization','EndTask')
+  'Minimal'=@('Transparency')
+  'Standard'=@('Transparency','Animations','Suggestions','ConsumerFeatures','EndTask')
+}
+$script:PresetDescriptions = @{
+  'Light'='1 tweak: turns off transparency.'
+  'Medium'='4 tweaks: adds window animations, turns off Windows tips, and disables background game capture.'
+  'High'='11 tweaks: adds reduced visual effects, Game Mode, hides the Widgets button, selects the high-performance power plan, turns off suggested consumer apps and update peer sharing, and adds End task to the taskbar menu.'
+  'Minimal'='1 tweak: turns off transparency.'
+  'Standard'='5 tweaks: turns off transparency, animations and tips, turns off suggested consumer apps, and adds End task to the taskbar menu.'
+}
+$script:RegistryTweaks = @{
+  'Transparency'=@(@{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize';Name='EnableTransparency';Value=0;Kind='DWord'})
+  'Animations'=@(@{Path='HKCU:\Control Panel\Desktop\WindowMetrics';Name='MinAnimate';Value='0';Kind='String'})
+  'Suggestions'=@(
+    @{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager';Name='SubscribedContent-338389Enabled';Value=0;Kind='DWord'},
+    @{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager';Name='SubscribedContent-353694Enabled';Value=0;Kind='DWord'},
+    @{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager';Name='SubscribedContent-338388Enabled';Value=0;Kind='DWord'},
+    @{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager';Name='SoftLandingEnabled';Value=0;Kind='DWord'}
+  )
+  'GameCapture'=@(
+    @{Path='HKCU:\System\GameConfigStore';Name='GameDVR_Enabled';Value=0;Kind='DWord'},
+    @{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR';Name='AppCaptureEnabled';Value=0;Kind='DWord'}
+  )
+  'VisualEffects'=@(@{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects';Name='VisualFXSetting';Value=2;Kind='DWord'})
+  'GameMode'=@(
+    @{Path='HKCU:\Software\Microsoft\GameBar';Name='AllowAutoGameMode';Value=1;Kind='DWord'},
+    @{Path='HKCU:\Software\Microsoft\GameBar';Name='AutoGameModeEnabled';Value=1;Kind='DWord'}
+  )
+  'Widgets'=@(@{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced';Name='TaskbarDa';Value=0;Kind='DWord'})
+  'ConsumerFeatures'=@(@{Path='HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent';Name='DisableWindowsConsumerFeatures';Value=1;Kind='DWord'})
+  'DeliveryOptimization'=@(@{Path='HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization';Name='DODownloadMode';Value=0;Kind='DWord'})
+  'EndTask'=@(@{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced';Name='TaskbarEndTask';Value=1;Kind='DWord'})
+}
+
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+[System.Windows.Forms.Application]::EnableVisualStyles()
+
+function Show-Notice([string]$Message,[string]$Title='Tweak ybx',[System.Windows.Forms.MessageBoxIcon]$Icon='Information') {
+  [void][System.Windows.Forms.MessageBox]::Show($Message,$Title,[System.Windows.Forms.MessageBoxButtons]::OK,$Icon)
+}
+function Confirm-Action([string]$Title,[string]$Description) {
+  $message=$Description+[Environment]::NewLine+[Environment]::NewLine+'Do you agree to continue?'
+  $answer=[System.Windows.Forms.MessageBox]::Show($message,$Title,[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Question,[System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+  return ($answer -eq [System.Windows.Forms.DialogResult]::Yes)
+}
+function Open-SettingsAfterConfirm([string]$Title,[string]$Description,[string]$Uri,[string]$Status) {
+  if(-not (Confirm-Action $Title $Description)) { Set-Status 'Canceled. No settings page was opened.'; return }
+  Start-Process $Uri
+  Set-Status $Status
+}
+function Confirm-Action([string]$Title,[string]$Description) {
+  $message=$Description+[Environment]::NewLine+[Environment]::NewLine+'Do you agree to continue?'
+  $answer=[System.Windows.Forms.MessageBox]::Show($message,$Title,[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Question,[System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+  return ($answer -eq [System.Windows.Forms.DialogResult]::Yes)
+}
+function Set-Status([string]$Message) {
+  if($script:StatusLabel) { $script:StatusLabel.Text=$Message }
+}
+function Is-Admin {
+  $id=[Security.Principal.WindowsIdentity]::GetCurrent()
+  return ([Security.Principal.WindowsPrincipal]::new($id)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+function Relaunch-Admin([string]$Arguments) {
+  try {
+    $argList=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"{0}"' -f $PSCommandPath))
+    if($Arguments) { $argList += $Arguments }
+    Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -Verb RunAs | Out-Null
+    exit
+  } catch {
+    Show-Notice "Could not open the administrator window. $($_.Exception.Message)" 'Administrator permission required' 'Error'
+  }
+}
+function New-RestorePoint {
+  try {
+    Checkpoint-Computer -Description 'Tweak ybx - Before changes' -RestorePointType MODIFY_SETTINGS
+    return $true
+  } catch {
+    return $false
+  }
+}
+function Get-CurrentPowerScheme {
+  $out=& powercfg.exe /getactivescheme 2>$null
+  if(($out -join ' ') -match '([0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})') { return $Matches[1] }
+  return $null
+}
+function Get-RegistrySnapshot {
+  $paths=@();$seen=@{}
+  foreach($keyName in $script:RegistryTweaks.Keys) {
+    foreach($entry in $script:RegistryTweaks[$keyName]) {
+      $identity=('{0}|{1}' -f $entry.Path,$entry.Name)
+      if(-not $seen.ContainsKey($identity)) { $seen[$identity]=$true;$paths+=@{Path=$entry.Path;Name=$entry.Name} }
+    }
+  }
+  $items=@()
+  foreach($entry in $paths) {
+    $exists=$false;$value=$null;$kind=$null
+    if(Test-Path -LiteralPath $entry.Path) {
+      $key=Get-Item -LiteralPath $entry.Path
+      if($key.GetValueNames() -contains $entry.Name) {
+        $exists=$true
+        $value=$key.GetValue($entry.Name,$null,'DoNotExpandEnvironmentNames')
+        $kind=$key.GetValueKind($entry.Name).ToString()
+      }
+    }
+    $items+=@{Path=$entry.Path;Name=$entry.Name;Exists=$exists;Value=$value;Kind=$kind}
+  }
+  return @{Registry=$items;PowerScheme=(Get-CurrentPowerScheme);SavedAt=(Get-Date).ToString('o')}
+}
+function Save-Backup {
+  New-Item -ItemType Directory -Path $script:StateDir -Force | Out-Null
+  $current=Get-RegistrySnapshot
+  if(Test-Path -LiteralPath $script:BackupFile) {
+    $snapshot=Get-Content -LiteralPath $script:BackupFile -Raw | ConvertFrom-Json
+    $saved=@($snapshot.Registry)
+    foreach($entry in $current.Registry) {
+      if(-not (@($saved | Where-Object {$_.Path -eq $entry.Path -and $_.Name -eq $entry.Name}).Count)) { $saved+=@($entry) }
+    }
+    $snapshot.Registry=$saved
+    if(-not $snapshot.PowerScheme) { $snapshot.PowerScheme=$current.PowerScheme }
+  } else { $snapshot=$current }
+  ConvertTo-Json -InputObject $snapshot -Depth 8 | Set-Content -LiteralPath $script:BackupFile -Encoding UTF8
+}
+function Apply-Tweaks([string[]]$Keys) {
+  if(-not $Keys -or $Keys.Count -eq 0) { Show-Notice 'Select one or more tweaks first.'; return }
+  $labels=@($script:Items | Where-Object {$Keys -contains $_.Key} | ForEach-Object {"- $($_.Name): $($_.Description)"})
+  $newline=[Environment]::NewLine
+  $confirmation='This applies '+$Keys.Count+' selected tweak(s):'+$newline+$newline+($labels -join $newline)+$newline+$newline+'Your changeable settings and power plan will be backed up. A Windows restore point is attempted first.'
+  if(-not $ApplyOnStart -and -not (Confirm-Action 'Apply selected tweaks' $confirmation)) { return }
+  if(-not (Is-Admin)) { Relaunch-Admin ('-ApplyOnStart "{0}"' -f ($Keys -join ',')); return }
+  Set-Status 'Creating a restore point...'
+  $pointOk=New-RestorePoint
+  if(-not $pointOk) {
+    $message='Windows could not create a restore point. System Protection may be off or space may be unavailable.'+$newline+$newline+'Continue without a restore point?'
+    $answer=[System.Windows.Forms.MessageBox]::Show($message,'Restore point unavailable',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+    if($answer -ne [System.Windows.Forms.DialogResult]::Yes) { Set-Status 'Canceled. No tweaks were applied.'; return }
+  }
+  try {
+    Save-Backup
+    foreach($keyName in $Keys) {
+      if(-not $script:RegistryTweaks.ContainsKey($keyName)) { continue }
+      foreach($entry in $script:RegistryTweaks[$keyName]) {
+        New-Item -Path $entry.Path -Force | Out-Null
+        Set-ItemProperty -Path $entry.Path -Name $entry.Name -Type $entry.Kind -Value $entry.Value
+      }
+    }
+    if($Keys -contains 'PowerPlan') { & powercfg.exe /setactive SCHEME_MIN 2>$null | Out-Null }
+    Set-Status 'Selected tweaks applied.'
+    Show-Notice 'The selected tweaks were applied. Some visual changes may need sign-out or restart to fully appear.'
+  } catch {
+    Set-Status 'An error occurred while applying tweaks.'
+    Show-Notice $_.Exception.Message 'Tweak error' 'Error'
+  }
+}
+function Restore-SavedSettings {
+  if(-not (Test-Path -LiteralPath $script:BackupFile)) { Show-Notice 'No saved settings backup was found.'; return }
+  if(-not $RestoreOnStart -and -not (Confirm-Action 'Restore saved settings' 'Restores the registry values and power plan saved before the first tweak. It does not restore removed apps or deleted temporary files.')) { return }
+  if(-not (Is-Admin)) { Relaunch-Admin '-RestoreOnStart'; return }
+  $data=Get-Content -LiteralPath $script:BackupFile -Raw | ConvertFrom-Json
+  try {
+    foreach($entry in $data.Registry) {
+      if($entry.Exists) {
+        New-Item -Path $entry.Path -Force | Out-Null
+        $kind=[Microsoft.Win32.RegistryValueKind]$entry.Kind
+        Set-ItemProperty -Path $entry.Path -Name $entry.Name -Value $entry.Value -Type $kind
+      } elseif(Test-Path -LiteralPath $entry.Path) {
+        Remove-ItemProperty -Path $entry.Path -Name $entry.Name -ErrorAction SilentlyContinue
+      }
+    }
+    if($data.PowerScheme) { & powercfg.exe /setactive $data.PowerScheme | Out-Null }
+    Remove-Item -LiteralPath $script:BackupFile -Force
+    Set-Status 'Saved settings restored.'
+    Show-Notice 'The saved settings were restored.'
+  } catch {
+    Set-Status 'Could not restore every saved setting.'
+    Show-Notice $_.Exception.Message 'Restore error' 'Error'
+  }
+}
+function Clean-Temp {
+  $message='Deletes files in your account %TEMP% folder and the Windows Temp folder. Open files are skipped. Deleted files cannot be restored.'+[Environment]::NewLine+[Environment]::NewLine+'Continue?'
+  $answer=[System.Windows.Forms.MessageBox]::Show($message,'Clean temporary files',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+  if($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+  foreach($folder in @($env:TEMP,(Join-Path $env:WINDIR 'Temp'))) {
+    if(Test-Path -LiteralPath $folder) {
+      Get-ChildItem -LiteralPath $folder -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  }
+  Set-Status 'Temporary file cleanup finished.'
+  Show-Notice 'Temporary file cleanup finished. Files in use were skipped.'
+}
+function Clear-ShaderCache {
+  $cachePath=Join-Path $env:LOCALAPPDATA 'D3DSCache'
+  if(-not (Test-Path -LiteralPath $cachePath)) { Show-Notice 'No DirectX shader cache folder was found for this account.'; return }
+  $files=@(Get-ChildItem -LiteralPath $cachePath -File -Recurse -Force -ErrorAction SilentlyContinue)
+  $bytes=($files | Measure-Object -Property Length -Sum).Sum
+  if(-not $bytes) { $bytes=0 }
+  $sizeMb=[math]::Round($bytes/1MB,1)
+  $description=('Deletes the DirectX shader cache for this account ({0} files, about {1} MB). Windows and games rebuild it; the first game launch afterward may stutter temporarily.' -f $files.Count,$sizeMb)
+  if(-not (Confirm-Action 'Clear DirectX shader cache' $description)) { return }
+  $beforeFree=0;$afterFree=0
+  try { $beforeFree=(Get-PSDrive -Name $env:SystemDrive.Substring(0,1)).Free } catch { }
+  $removed=0
+  foreach($item in (Get-ChildItem -LiteralPath $cachePath -Force -ErrorAction SilentlyContinue)) {
+    try { Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop; $removed++ } catch { }
+  }
+  try { $afterFree=(Get-PSDrive -Name $env:SystemDrive.Substring(0,1)).Free } catch { }
+  $freed=[math]::Max(0,$afterFree-$beforeFree)
+  $script:ShaderResult.Text=('Last cleanup: {0} cache items removed | {1:N1} MB freed' -f $removed,($freed/1MB))
+  Set-Status 'DirectX shader cache cleanup finished.'
+  Show-Notice ('Shader cache cleanup finished. Windows or games will rebuild it as needed. Approximate space freed: {0:N1} MB.' -f ($freed/1MB))
+}
+
+function Get-OldDisplayDrivers {
+  $drivers=@(Get-WindowsDriver -Online -All -ErrorAction Stop | Where-Object {$_.ClassName -eq 'Display' -and $_.ProviderName -match '(?i)NVIDIA' -and $_.Driver -match '^oem\d+\.inf$'})
+  $active=@(Get-CimInstance Win32_PnPSignedDriver -ErrorAction SilentlyContinue | Where-Object {$_.DeviceClass -eq 'DISPLAY'} | ForEach-Object {$_.InfName})
+  $groups=@($drivers | Group-Object ProviderName)
+  $latest=@{}
+  foreach($group in $groups) {
+    $versions=@($group.Group | ForEach-Object {try {[version]$_.Version} catch {[version]'0.0'}} | Sort-Object -Descending)
+    if($versions.Count){$latest[$group.Name]=[string]$versions[0]}
+  }
+  $result=@()
+  foreach($driver in $drivers) {
+    $version='0.0';try {$version=[string]([version]$driver.Version)} catch {}
+    $isActive=$active -contains $driver.Driver
+    $isOld=($latest.ContainsKey($driver.ProviderName) -and ([version]$version -lt [version]$latest[$driver.ProviderName]))
+    if($isOld -and -not $isActive) {
+      $path=[string]$driver.OriginalFileName
+      $result+=@{PublishedName=[string]$driver.Driver;Provider=[string]$driver.ProviderName;Version=$version;Date=[string]$driver.Date;Path=$path;Folder=$(if($path){Split-Path -Parent $path}else{''})}
+    }
+  }
+  return @($result | Sort-Object Provider,Version -Descending)
+}
+function Refresh-DriverList {
+  try {
+    $script:DriverCandidates=@(Get-OldDisplayDrivers)
+    $script:DriverList.Items.Clear()
+    foreach($driver in $script:DriverCandidates) {
+      $row=New-Object System.Windows.Forms.ListViewItem($driver.PublishedName)
+      [void]$row.SubItems.Add($driver.Provider);[void]$row.SubItems.Add($driver.Version);[void]$row.SubItems.Add($driver.Path)
+      $row.Tag=$driver;[void]$script:DriverList.Items.Add($row)
+    }
+    $script:DriverStatus.Text=('Review candidates: {0}. The currently bound display driver and newest version per provider are excluded.' -f $script:DriverCandidates.Count)
+    Set-Status 'Display driver scan finished. Review each path before removal.'
+  } catch { Show-Notice ('Could not inventory display drivers. Run as Administrator and try again. '+$_.Exception.Message) 'Driver scan failed' 'Warning' }
+}
+function Remove-SelectedDisplayDrivers {
+  $selected=@($script:DriverList.CheckedItems | ForEach-Object {$_.Tag})
+  if(-not $selected.Count){Show-Notice 'Select one or more reviewed older display driver packages first.';return}
+  $details=@($selected | ForEach-Object {'{0} | {1} | version {2} | {3}' -f $_.PublishedName,$_.Provider,$_.Version,$_.Path})
+  if(-not (Confirm-Action 'Remove selected display drivers' ('PnPUtil will remove only these packages without the force option. This can remove rollback drivers or affect a GPU. Verify the paths and keep a current installer first.'+[Environment]::NewLine+[Environment]::NewLine+($details -join [Environment]::NewLine)))){return}
+  if(-not (Is-Admin)){Show-Notice 'Close this window and reopen Tweak ybx as Administrator, then scan and select the packages again.' 'Administrator permission required' 'Warning';return}
+  if(-not (New-RestorePoint)) {
+    $answer=[System.Windows.Forms.MessageBox]::Show('Windows could not create a restore point. Continue with NVIDIA driver package removal anyway? Keep a current NVIDIA installer available.','Restore point unavailable',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+    if($answer -ne [System.Windows.Forms.DialogResult]::Yes){Set-Status 'Driver removal canceled because a restore point was unavailable.';return}
+  }
+  $ok=0;$failed=0
+  foreach($driver in $selected){
+    $output=& pnputil.exe /delete-driver $driver.PublishedName 2>&1
+    if($LASTEXITCODE -eq 0){$ok++}else{$failed++}
+  }
+  Refresh-DriverList
+  Show-Notice (('Removal finished. Removed: {0}; not removed: {1}. Windows can refuse packages it still needs.' -f $ok,$failed))
+}
+function Open-SelectedDriverLocation {
+  $selected=@($script:DriverList.SelectedItems | ForEach-Object {$_.Tag})
+  if(-not $selected.Count){Show-Notice 'Select a driver row first.';return}
+  $path=[string]$selected[0].Path
+  if(-not (Test-Path -LiteralPath $path)){Show-Notice ('Windows did not return a browsable INF path for this package. Published name: '+$selected[0].PublishedName);return}
+  if(Confirm-Action 'Open driver files' ('Opens File Explorer at the reported INF file so you can inspect its folder. No files are changed.'+[Environment]::NewLine+$path)){Start-Process explorer.exe -ArgumentList ('/select,"{0}"' -f $path)}
+}
+
+function Get-DisabledStartupRecords {
+  if(-not (Test-Path -LiteralPath $script:StartupBackupFile)) { return @() }
+  try { return @(Get-Content -LiteralPath $script:StartupBackupFile -Raw | ConvertFrom-Json) } catch { return @() }
+}
+function Save-DisabledStartupRecords($Records) {
+  New-Item -ItemType Directory -Path $script:StateDir -Force | Out-Null
+  if(@($Records).Count -eq 0) { Remove-Item -LiteralPath $script:StartupBackupFile -Force -ErrorAction SilentlyContinue; return }
+  ConvertTo-Json -InputObject @($Records) -Depth 8 | Set-Content -LiteralPath $script:StartupBackupFile -Encoding UTF8
+}
+function Get-StartupEntries {
+  $entries=@()
+  $runPath='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+  if(Test-Path -LiteralPath $runPath) {
+    $key=Get-Item -LiteralPath $runPath
+    foreach($name in $key.GetValueNames()) {
+      if([string]::IsNullOrWhiteSpace($name)) { continue }
+      $entries+=@{Name=$name;Location='Current user Run';Command=[string]$key.GetValue($name,$null,'DoNotExpandEnvironmentNames');Kind='Registry';RegistryPath=$runPath;Value=$key.GetValue($name,$null,'DoNotExpandEnvironmentNames');ValueKind=$key.GetValueKind($name).ToString();FilePath='';Enabled=$true;Identity=('Registry|{0}|{1}' -f $runPath,$name)}
+    }
+  }
+  $startupFolder=Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup'
+  if(Test-Path -LiteralPath $startupFolder) {
+    foreach($file in (Get-ChildItem -LiteralPath $startupFolder -File -ErrorAction SilentlyContinue)) {
+      $entries+=@{Name=$file.BaseName;Location='Current user Startup folder';Command=$file.Name;Kind='File';RegistryPath='';Value='';ValueKind='';FilePath=$file.FullName;Enabled=$true;Identity=('File|{0}' -f $file.FullName)}
+    }
+  }
+  foreach($record in (Get-DisabledStartupRecords)) {
+    $entries+=@{Name=[string]$record.Name;Location=[string]$record.Location;Command=[string]$record.Command;Kind=[string]$record.Kind;RegistryPath=[string]$record.RegistryPath;Value=$record.Value;ValueKind=[string]$record.ValueKind;FilePath=[string]$record.FilePath;DisabledPath=[string]$record.DisabledPath;Enabled=$false;Identity=[string]$record.Identity}
+  }
+  return @($entries | Sort-Object @{Expression='Enabled';Descending=$true},Name)
+}
+function Refresh-StartupList {
+  $script:StartupEntries=Get-StartupEntries
+  $filter=$script:StartupSearch.Text.Trim()
+  $script:StartupList.BeginUpdate();$script:StartupList.Items.Clear()
+  foreach($entry in $script:StartupEntries) {
+    if($filter -and $entry.Name -notlike "*$filter*" -and $entry.Command -notlike "*$filter*") { continue }
+    $row=New-Object System.Windows.Forms.ListViewItem($entry.Name)
+    [void]$row.SubItems.Add($(if($entry.Enabled){'Enabled'}else{'Disabled'}))
+    [void]$row.SubItems.Add($entry.Location)
+    [void]$row.SubItems.Add($entry.Command)
+    $row.Tag=$entry
+    if(-not $entry.Enabled) { $row.ForeColor=[System.Drawing.Color]::FromArgb(150,160,174) }
+    [void]$script:StartupList.Items.Add($row)
+  }
+  $script:StartupList.EndUpdate()
+  $enabled=@($script:StartupEntries | Where-Object {$_.Enabled}).Count
+  $disabled=@($script:StartupEntries | Where-Object {-not $_.Enabled}).Count
+  $script:StartupCountLabel.Text=('Enabled: {0} | Disabled by Tweak ybx: {1}' -f $enabled,$disabled)
+  $script:StartupBefore.Text=('Before: {0} enabled at sign-in' -f $enabled)
+  $script:StartupAfter.Text='After: use Disable or Restore to compare.'
+  Set-Status 'Startup list refreshed.'
+}
+function Disable-SelectedStartup {
+  $selected=@($script:StartupList.CheckedItems | ForEach-Object {$_.Tag} | Where-Object {$_.Enabled})
+  if($selected.Count -eq 0) { Show-Notice 'Check one or more enabled startup entries first.'; return }
+  if(-not (Confirm-Action 'Disable startup items' ('Disables '+$selected.Count+' selected items for this Windows account. Their saved copies can be restored from this tab.'))) { return }
+  $before=@($script:StartupEntries | Where-Object {$_.Enabled}).Count
+  $records=@(Get-DisabledStartupRecords);$done=0
+  foreach($entry in $selected) {
+    try {
+      $record=@{Name=$entry.Name;Location=$entry.Location;Command=$entry.Command;Kind=$entry.Kind;RegistryPath=$entry.RegistryPath;Value=$entry.Value;ValueKind=$entry.ValueKind;FilePath=$entry.FilePath;DisabledPath='';Identity=$entry.Identity}
+      if($entry.Kind -eq 'Registry') { Remove-ItemProperty -LiteralPath $entry.RegistryPath -Name $entry.Name -ErrorAction Stop }
+      else {
+        $disabledFolder=Join-Path $script:StateDir 'StartupDisabled'
+        New-Item -ItemType Directory -Path $disabledFolder -Force | Out-Null
+        $target=Join-Path $disabledFolder (([guid]::NewGuid().ToString())+'_'+[IO.Path]::GetFileName($entry.FilePath))
+        Move-Item -LiteralPath $entry.FilePath -Destination $target -ErrorAction Stop
+        $record.DisabledPath=$target
+      }
+      $records+=@($record);$done++
+    } catch { }
+  }
+  Save-DisabledStartupRecords $records
+  Refresh-StartupList
+  Update-Dashboard
+  $after=@($script:StartupEntries | Where-Object {$_.Enabled}).Count
+  $script:StartupBefore.Text=('Before: {0} enabled at sign-in' -f $before)
+  $script:StartupAfter.Text=('After:  {0} enabled | {1} disabled' -f $after,$done)
+  Set-Status ('Startup changes complete. Disabled: {0}.' -f $done)
+}
+function Restore-SelectedStartup {
+  $selected=@($script:StartupList.CheckedItems | ForEach-Object {$_.Tag} | Where-Object {-not $_.Enabled})
+  if($selected.Count -eq 0) { Show-Notice 'Check one or more disabled entries first.'; return }
+  if(-not (Confirm-Action 'Restore startup items' ('Re-enables '+$selected.Count+' selected items so they start automatically for this Windows account.'))) { return }
+  $before=@($script:StartupEntries | Where-Object {$_.Enabled}).Count
+  $records=@(Get-DisabledStartupRecords);$restored=0
+  foreach($entry in $selected) {
+    try {
+      if($entry.Kind -eq 'Registry') {
+        if(-not (Test-Path -LiteralPath $entry.RegistryPath)) { New-Item -Path $entry.RegistryPath -Force | Out-Null }
+        $key=Get-Item -LiteralPath $entry.RegistryPath
+        if($key.GetValueNames() -contains $entry.Name) { continue }
+        New-ItemProperty -LiteralPath $entry.RegistryPath -Name $entry.Name -Value $entry.Value -PropertyType $entry.ValueKind -Force | Out-Null
+      } else {
+        if(Test-Path -LiteralPath $entry.FilePath) { continue }
+        Move-Item -LiteralPath $entry.DisabledPath -Destination $entry.FilePath -ErrorAction Stop
+      }
+      $records=@($records | Where-Object {$_.Identity -ne $entry.Identity});$restored++
+    } catch { }
+  }
+  Save-DisabledStartupRecords $records
+  Refresh-StartupList
+  Update-Dashboard
+  $after=@($script:StartupEntries | Where-Object {$_.Enabled}).Count
+  $script:StartupBefore.Text=('Before: {0} enabled at sign-in' -f $before)
+  $script:StartupAfter.Text=('After:  {0} enabled | {1} restored' -f $after,$restored)
+  Set-Status ('Startup restore complete. Restored: {0}.' -f $restored)
+}
+
+function Get-InstalledApps {
+  $results=@()
+  $seen=@{}
+  $registryPaths=@(
+    'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKCU:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+  )
+  foreach($registryPath in $registryPaths) {
+    foreach($app in (Get-ItemProperty -Path $registryPath -ErrorAction SilentlyContinue)) {
+      if([string]::IsNullOrWhiteSpace([string]$app.DisplayName) -or $app.SystemComponent -eq 1 -or $app.ReleaseType) { continue }
+      $name=[string]$app.DisplayName
+      $identity=('{0}|{1}|{2}' -f $name,$app.Publisher,$app.DisplayVersion).ToLowerInvariant()
+      if($seen.ContainsKey($identity)) { continue }
+      $seen[$identity]=$true
+      $protected=($name -match '^(Microsoft Edge|Microsoft Edge Update|Microsoft Edge WebView2 Runtime|Microsoft .NET Runtime|Microsoft .NET Desktop Runtime|Microsoft Visual C\+\+|Windows Security|Microsoft Store|App Installer)$')
+      $results+=@{Name=$name;Publisher=[string]$app.Publisher;Version=[string]$app.DisplayVersion;Type='Desktop';UninstallString=[string]$app.UninstallString;PackageFullName='';Protected=$protected;CanRemove=(-not $protected -and -not [string]::IsNullOrWhiteSpace([string]$app.UninstallString))}
+    }
+  }
+  try {
+    foreach($app in (Get-AppxPackage -ErrorAction SilentlyContinue)) {
+      if($app.IsFramework -or $app.IsResourcePackage -or $app.NonRemovable) { continue }
+      $name=[string]$app.Name
+      $protected=($name -match '^(Microsoft\.WindowsStore|Microsoft\.DesktopAppInstaller|Microsoft\.SecHealthUI|Microsoft\.Windows\.StartMenuExperienceHost|Microsoft\.Windows\.ShellExperienceHost|Microsoft\.AAD\.BrokerPlugin|Microsoft\.VCLibs|Microsoft\.NET\.Native|Microsoft\.MicrosoftEdge|Microsoft\.EdgeWebView)$')
+      $displayName=$name
+      if($app.PackageFullName -match '^(Microsoft\.MicrosoftEdge|Microsoft\.EdgeWebView)') { $protected=$true }
+      $identity=('store|{0}' -f $app.PackageFullName).ToLowerInvariant()
+      if($seen.ContainsKey($identity)) { continue }
+      $seen[$identity]=$true
+      $results+=@{Name=$displayName;Publisher=[string]$app.Publisher;Version=[string]$app.Version;Type='Store app';UninstallString='';PackageFullName=[string]$app.PackageFullName;Protected=$protected;CanRemove=(-not $protected)}
+    }
+  } catch { }
+  return @($results | Sort-Object Name,Type)
+}
+function Get-SystemSummary {
+  $apps=Get-InstalledApps
+  $free='Unknown'
+  try { $drive=Get-PSDrive -Name $env:SystemDrive.Substring(0,1); $free=('{0:N1} GB' -f ($drive.Free/1GB)) } catch { }
+  return @{Count=$apps.Count;Free=$free}
+}
+function Update-AppComparison([hashtable]$Before,[hashtable]$After) {
+  $script:CompareBefore.Text=('Before: {0} apps | {1} free on Windows drive' -f $Before.Count,$Before.Free)
+  $script:CompareAfter.Text=('After:  {0} apps | {1} free on Windows drive' -f $After.Count,$After.Free)
+}
+function Refresh-AppList {
+  $script:AppEntries=Get-InstalledApps
+  $filter=$script:AppSearch.Text.Trim()
+  $script:AppList.BeginUpdate();$script:AppList.Items.Clear()
+  foreach($app in $script:AppEntries) {
+    if($filter -and $app.Name -notlike "*$filter*" -and $app.Publisher -notlike "*$filter*") { continue }
+    $shownName=$app.Name
+    if($app.Protected) { $shownName+='  [Protected]' }
+    $row=New-Object System.Windows.Forms.ListViewItem($shownName)
+    [void]$row.SubItems.Add($app.Publisher);[void]$row.SubItems.Add($app.Version);[void]$row.SubItems.Add($app.Type)
+    $row.Tag=$app
+    if($app.Protected -or -not $app.CanRemove) { $row.ForeColor=[System.Drawing.Color]::FromArgb(135,145,158) }
+    [void]$script:AppList.Items.Add($row)
+  }
+  $script:AppList.EndUpdate()
+  $summary=Get-SystemSummary
+  $script:AppCountLabel.Text=('Detected: {0} apps | Removable: {1}' -f $script:AppEntries.Count,(@($script:AppEntries | Where-Object {$_.CanRemove}).Count))
+  $script:CompareBefore.Text=('Before: {0} apps | {1} free on Windows drive' -f $summary.Count,$summary.Free)
+  $script:CompareAfter.Text='After: Refresh after removing apps to compare.'
+  Set-Status 'Application list refreshed.'
+}
+function Invoke-DesktopUninstaller([hashtable]$App) {
+  $command=[Environment]::ExpandEnvironmentVariables($App.UninstallString).Trim()
+  if($command -match '(?i)msiexec(?:\.exe)?\s+/[iIxX]\s*\{([0-9a-fA-F-]{36})\}') {
+    $arguments='/x {'+$Matches[1]+'}'
+    return (Start-Process -FilePath 'msiexec.exe' -ArgumentList $arguments -Wait -PassThru)
+  }
+  if($command -match '^\s*"([^"]+\.exe)"\s*(.*)$') { $exe=$Matches[1];$arguments=$Matches[2] }
+  elseif($command -match '^\s*(.+?\.exe)\s*(.*)$') { $exe=$Matches[1].Trim();$arguments=$Matches[2] }
+  else { throw 'This app has no supported registered uninstaller.' }
+  if(-not (Test-Path -LiteralPath $exe)) { throw 'The registered uninstaller could not be found.' }
+  return (Start-Process -FilePath $exe -ArgumentList $arguments -Wait -PassThru)
+}
+function Uninstall-SelectedApps {
+  $selected=@($script:AppList.CheckedItems | ForEach-Object {$_.Tag})
+  if($selected.Count -eq 0) { Show-Notice 'Check one or more removable apps first.'; return }
+  $protected=@($selected | Where-Object {$_.Protected -or -not $_.CanRemove})
+  $removable=@($selected | Where-Object {$_.CanRemove -and -not $_.Protected})
+  if($removable.Count -eq 0) { Show-Notice 'The selected items are protected Windows components or have no supported uninstaller.'; return }
+  $names=@($removable | Select-Object -First 10 | ForEach-Object {$_.Name})
+  $extra=''
+  if($removable.Count -gt $names.Count) { $extra=(' and {0} more' -f ($removable.Count-$names.Count)) }
+  $message='The selected apps will be uninstalled one by one using their registered uninstallers. Store apps are removed from the current account. This can remove app data and cannot be undone with System Restore.'+[Environment]::NewLine+[Environment]::NewLine+($names -join [Environment]::NewLine)+$extra
+  if($protected.Count -gt 0) { $message+=[Environment]::NewLine+[Environment]::NewLine+('{0} protected item(s), including Edge or Windows components, will be skipped.' -f $protected.Count) }
+  $answer=[System.Windows.Forms.MessageBox]::Show($message,'Confirm app removal',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+  if($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+  $before=Get-SystemSummary
+  $removed=0;$failed=0
+  foreach($app in $removable) {
+    Set-Status ('Uninstalling {0}...' -f $app.Name)
+    try {
+      if($app.Type -eq 'Store app') { Remove-AppxPackage -Package $app.PackageFullName -ErrorAction Stop }
+      else { $process=Invoke-DesktopUninstaller $app; if($process.ExitCode -eq 0 -or $process.ExitCode -eq 3010) {$removed++}else{$failed++} }
+      if($app.Type -eq 'Store app') { $removed++ }
+    } catch { $failed++ }
+  }
+  Refresh-AppList
+  $after=Get-SystemSummary
+  Update-AppComparison $before $after
+  Update-Dashboard
+  $script:CompareAfter.Text=('After: {0} apps | {1} free on Windows drive | {2} removed | {3} failed' -f $after.Count,$after.Free,$removed,$failed)
+  Set-Status ('Batch complete. Removed: {0}; failed or skipped: {1}.' -f $removed,($failed+$protected.Count))
+}
+
+$script:Form=New-Object System.Windows.Forms.Form
+$script:Form.Text='Tweak ybx'
+$script:Form.StartPosition='CenterScreen'
+$script:Form.Size=New-Object System.Drawing.Size(1180,820)
+$script:Form.MinimumSize=New-Object System.Drawing.Size(1000,700)
+$script:Form.BackColor=[System.Drawing.Color]::FromArgb(22,26,34)
+$script:Form.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
+$script:Form.Font=New-Object System.Drawing.Font('Segoe UI',9)
+$script:Form.AutoScaleMode='Dpi'
+
+$header=New-Object System.Windows.Forms.Panel
+$header.Dock='Top';$header.Height=118
+$header.BackColor=[System.Drawing.Color]::FromArgb(29,35,46)
+$script:Form.Controls.Add($header)
+$title=New-Object System.Windows.Forms.Label
+$title.Text='Tweak ybx';$title.Font=New-Object System.Drawing.Font('Segoe UI Semibold',24,[System.Drawing.FontStyle]::Bold)
+$title.ForeColor=[System.Drawing.Color]::FromArgb(108,178,255);$title.Location=New-Object System.Drawing.Point(24,12);$title.AutoSize=$true
+$header.Controls.Add($title)
+$subtitle=New-Object System.Windows.Forms.Label
+$subtitle.Text='Tune Windows your way. Review changes, control startup, and compare before and after.'
+$subtitle.ForeColor=[System.Drawing.Color]::FromArgb(174,184,198);$subtitle.Location=New-Object System.Drawing.Point(27,60);$subtitle.AutoSize=$true
+$header.Controls.Add($subtitle)
+
+$tabs=New-Object System.Windows.Forms.TabControl
+$tabs.Location=New-Object System.Drawing.Point(18,130);$tabs.Size=New-Object System.Drawing.Size(1128,602);$tabs.Anchor='Top,Bottom,Left,Right'
+$tabs.Font=New-Object System.Drawing.Font('Segoe UI',10)
+$script:Form.Controls.Add($tabs)
+function New-Tab([string]$Name) {
+  $page=New-Object System.Windows.Forms.TabPage
+  $page.Text=$Name;$page.BackColor=[System.Drawing.Color]::FromArgb(22,26,34);$page.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
+  [void]$tabs.TabPages.Add($page)
+  return $page
+}
+function New-Label([string]$Text,[int]$X,[int]$Y,[int]$Width,[int]$Height=40,[int]$Size=10) {
+  $control=New-Object System.Windows.Forms.Label
+  $control.Text=$Text;$control.Location=New-Object System.Drawing.Point($X,$Y);$control.Size=New-Object System.Drawing.Size($Width,$Height)
+  $control.ForeColor=[System.Drawing.Color]::FromArgb(215,222,232);$control.Font=New-Object System.Drawing.Font('Segoe UI',$Size);$control.AutoEllipsis=$true
+  return $control
+}
+function New-Button([string]$Text,[int]$X,[int]$Y,[int]$Width=190) {
+  $control=New-Object System.Windows.Forms.Button
+  $control.Text=$Text;$control.Location=New-Object System.Drawing.Point($X,$Y);$control.Size=New-Object System.Drawing.Size($Width,38)
+  $control.FlatStyle='Flat';$control.FlatAppearance.BorderColor=[System.Drawing.Color]::FromArgb(72,88,110)
+  $control.BackColor=[System.Drawing.Color]::FromArgb(45,57,74);$control.ForeColor=[System.Drawing.Color]::White
+  $control.Font=New-Object System.Drawing.Font('Segoe UI Semibold',9)
+  return $control
+}
+$overviewTab=New-Tab 'Overview'
+$overviewTab.Controls.Add((New-Label 'Your Windows dashboard' 24 20 800 34 16))
+$overviewTab.Controls.Add((New-Label 'Review basic device information before applying changes.' 24 55 900 32 10))
+$script:DashboardLabels=@{}
+function New-InfoCard([string]$Caption,[string]$Key,[int]$X,[int]$Y,[int]$Width=320) {
+  $panel=New-Object System.Windows.Forms.Panel
+  $panel.Location=New-Object System.Drawing.Point($X,$Y);$panel.Size=New-Object System.Drawing.Size($Width,112)
+  $panel.BackColor=[System.Drawing.Color]::FromArgb(31,39,52)
+  $cap=New-Label $Caption 16 13 ($Width-32) 24 9
+  $cap.ForeColor=[System.Drawing.Color]::FromArgb(144,164,190)
+  $value=New-Label 'Loading...' 16 42 ($Width-32) 52 13
+  $value.Font=New-Object System.Drawing.Font('Segoe UI Semibold',13,[System.Drawing.FontStyle]::Bold)
+  $value.ForeColor=[System.Drawing.Color]::White
+  $panel.Controls.Add($cap);$panel.Controls.Add($value)
+  $script:DashboardLabels[$Key]=$value
+  $overviewTab.Controls.Add($panel)
+}
+[void](New-InfoCard 'Windows' 'Windows' 24 105 330)
+[void](New-InfoCard 'Processor' 'CPU' 370 105 330)
+[void](New-InfoCard 'Installed memory' 'Memory' 716 105 330)
+[void](New-InfoCard 'Free space on Windows drive' 'Disk' 24 235 330)
+[void](New-InfoCard 'Installed apps' 'Apps' 370 235 330)
+[void](New-InfoCard 'Current-user startup items' 'Startup' 716 235 330)
+[void](New-InfoCard 'Graphics card' 'GPU' 24 365 330)
+$refreshDashboard=New-Button 'Refresh dashboard' 24 484 190
+$overviewTab.Controls.Add($refreshDashboard)
+$overviewTab.Controls.Add((New-Label "The dashboard reads local Windows information only. It does not send a report.`r`nشكراً لاستخدامكم التطبيق" 24 530 1000 40 9))
+function Update-Dashboard {
+  try {
+    $os=Get-CimInstance Win32_OperatingSystem
+    $cpu=Get-CimInstance Win32_Processor | Select-Object -First 1
+    $gpu=Get-CimInstance Win32_VideoController | Select-Object -First 1
+    $drive=Get-PSDrive -Name $env:SystemDrive.Substring(0,1)
+    $apps=Get-InstalledApps
+    $startup=Get-StartupEntries | Where-Object {$_.Enabled}
+    $script:DashboardLabels.Windows.Text=('{0} ({1})' -f $os.Caption,$os.Version)
+    $script:DashboardLabels.CPU.Text=[string]$cpu.Name
+    $script:DashboardLabels.Memory.Text=('{0:N1} GB' -f ($os.TotalVisibleMemorySize/1MB))
+    $script:DashboardLabels.Disk.Text=('{0:N1} GB free' -f ($drive.Free/1GB))
+    $script:DashboardLabels.Apps.Text=[string]$apps.Count
+    $script:DashboardLabels.Startup.Text=[string]@($startup).Count
+    $script:DashboardLabels.GPU.Text=if($gpu){[string]$gpu.Name}else{'Not detected'}
+  } catch { Set-Status ('Dashboard could not load all system details: {0}' -f $_.Exception.Message) }
+}
+$refreshDashboard.Add_Click({if(Confirm-Action 'Refresh dashboard' 'Reads Windows version, CPU, graphics card, memory, installed app count, startup count, and free space. It does not change settings.') {Update-Dashboard;Set-Status 'Dashboard refreshed.'}})
+$tweaksTab=New-Tab 'Tweaks'
+$tweaksTab.Controls.Add((New-Label 'Preset level' 22 20 150 26 11))
+$preset=New-Object System.Windows.Forms.ComboBox
+$preset.DropDownStyle='DropDownList';$preset.Items.AddRange([object[]]@('Light','Medium','High','Minimal','Standard'));$preset.SelectedIndex=0
+$preset.Location=New-Object System.Drawing.Point(22,50);$preset.Size=New-Object System.Drawing.Size(180,32)
+$tweaksTab.Controls.Add($preset)
+$script:PresetSummary=New-Label 'Light: 1 tweak. Selecting a level updates the checklist immediately.' 220 49 740 36 10
+$script:PresetSummary.ForeColor=[System.Drawing.Color]::FromArgb(108,178,255)
+$tweaksTab.Controls.Add($script:PresetSummary)
+$list=New-Object System.Windows.Forms.ListView
+$list.Location=New-Object System.Drawing.Point(22,103);$list.Size=New-Object System.Drawing.Size(1060,340);$list.Anchor='Top,Bottom,Left,Right'
+$list.View='Details';$list.CheckBoxes=$true;$list.FullRowSelect=$true;$list.GridLines=$true
+$list.BackColor=[System.Drawing.Color]::FromArgb(29,35,46);$list.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
+[void]$list.Columns.Add('Tweak',250);[void]$list.Columns.Add('What happens',770)
+foreach($item in $script:Items) {
+  $row=New-Object System.Windows.Forms.ListViewItem($item.Name)
+  [void]$row.SubItems.Add($item.Description);$row.Tag=$item.Key
+  [void]$list.Items.Add($row)
+}
+$tweaksTab.Controls.Add($list)
+$applyButton=New-Button 'Apply selected tweaks' 22 462 205
+$applyButton.BackColor=[System.Drawing.Color]::FromArgb(37,99,170)
+$tweaksTab.Controls.Add($applyButton)
+$tweaksTab.Controls.Add((New-Label 'Selecting a preset changes this checklist only. Apply asks for confirmation before changing Windows.' 22 514 1000 38 9))
+$script:SelectedPreset='Light'
+$script:PresetChanging=$false
+$preset.Add_SelectedIndexChanged({
+  if(-not $script:PresetSelectionReady -or $script:PresetChanging) { return }
+  $level=[string]$preset.SelectedItem
+  $description=$script:PresetDescriptions[$level]
+  if(-not (Confirm-Action ('Select '+$level+' preset') ($description+' This updates the checked list only; Windows is not changed yet.'))) {
+    $script:PresetChanging=$true
+    $preset.SelectedItem=$script:SelectedPreset
+    $script:PresetChanging=$false
+    return
+  }
+  $keys=$script:PresetKeys[$level]
+  foreach($row in $list.Items) { $row.Checked=($keys -contains [string]$row.Tag) }
+  $script:SelectedPreset=$level
+  $script:PresetSummary.Text=('{0}: {1}' -f $level,$script:PresetDescriptions[$level])
+  Set-Status (('{0} preset selected. {1} tweaks are checked.' -f $level,$keys.Count))
+})
+$script:PresetSelectionReady=$true
+$initialKeys=$script:PresetKeys['Light']
+foreach($row in $list.Items) { $row.Checked=($initialKeys -contains [string]$row.Tag) }
+$list.Add_ItemChecked({$script:PresetSummary.Text=('Custom selection: {0} tweaks checked.' -f $list.CheckedItems.Count)})
+$applyButton.Add_Click({
+  $keys=@($list.CheckedItems | ForEach-Object {[string]$_.Tag})
+  Apply-Tweaks $keys
+})
+
+$appsTab=New-Tab 'Apps'
+$appsTab.Controls.Add((New-Label 'Search, check multiple apps, then remove them in one batch. Protected Windows components are skipped.' 20 14 950 30 10))
+$script:AppSearch=New-Object System.Windows.Forms.TextBox
+$script:AppSearch.Location=New-Object System.Drawing.Point(20,52);$script:AppSearch.Size=New-Object System.Drawing.Size(430,28)
+$script:AppSearch.BackColor=[System.Drawing.Color]::FromArgb(35,42,54);$script:AppSearch.ForeColor=[System.Drawing.Color]::White
+$appsTab.Controls.Add($script:AppSearch)
+$refreshApps=New-Button 'Refresh list' 464 48 120
+$appsTab.Controls.Add($refreshApps)
+$script:AppCountLabel=New-Label 'Detecting apps...' 600 52 370 28 9
+$appsTab.Controls.Add($script:AppCountLabel)
+$script:AppList=New-Object System.Windows.Forms.ListView
+$script:AppList.Location=New-Object System.Drawing.Point(20,91);$script:AppList.Size=New-Object System.Drawing.Size(700,385);$script:AppList.Anchor='Top,Bottom,Left'
+$script:AppList.View='Details';$script:AppList.CheckBoxes=$true;$script:AppList.FullRowSelect=$true;$script:AppList.GridLines=$true
+$script:AppList.BackColor=[System.Drawing.Color]::FromArgb(29,35,46);$script:AppList.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
+[void]$script:AppList.Columns.Add('Application',260);[void]$script:AppList.Columns.Add('Publisher',170);[void]$script:AppList.Columns.Add('Version',100);[void]$script:AppList.Columns.Add('Type',110)
+$appsTab.Controls.Add($script:AppList)
+$appSide=New-Object System.Windows.Forms.GroupBox
+$appSide.Text='Selection and comparison';$appSide.Location=New-Object System.Drawing.Point(738,91);$appSide.Size=New-Object System.Drawing.Size(250,385);$appSide.ForeColor=[System.Drawing.Color]::White
+$appsTab.Controls.Add($appSide)
+$script:CompareBefore=New-Label 'Before: waiting for list' 12 28 224 42 9
+$script:CompareAfter=New-Label 'After: refresh after removal' 12 75 224 42 9
+$appSide.Controls.Add($script:CompareBefore);$appSide.Controls.Add($script:CompareAfter)
+$allAppsButton=New-Button 'Select visible apps' 12 135 220
+$clearAppsButton=New-Button 'Clear selection' 12 180 220
+$uninstallAppsButton=New-Button 'Uninstall selected' 12 240 220
+$uninstallAppsButton.BackColor=[System.Drawing.Color]::FromArgb(147,56,56)
+$appSide.Controls.AddRange([System.Windows.Forms.Control[]]@($allAppsButton,$clearAppsButton,$uninstallAppsButton))
+$appSide.Controls.Add((New-Label 'Edge and core Windows components are marked Protected and skipped.' 12 295 224 65 9))
+$appsTab.Controls.Add((New-Label 'App removal cannot be undone with a restore point. Desktop uninstallers may ask for their own confirmation.' 20 493 950 42 9))
+$script:AppList.Add_ItemCheck({
+  param($sender,$eventArgs)
+  $row=$sender.Items[$eventArgs.Index]
+  if(($row.Tag.Protected -or -not $row.Tag.CanRemove) -and $eventArgs.NewValue -eq [System.Windows.Forms.CheckState]::Checked) {
+    $eventArgs.NewValue=[System.Windows.Forms.CheckState]::Unchecked
+    if($row.Tag.Name -match 'Edge') { Show-Notice 'Microsoft identifies Edge as a core Windows component. Removing it can break widgets and web apps, so this tool protects it from bulk removal. Use Default browser in the System tab to choose another browser.' 'Microsoft Edge is protected' 'Warning' }
+  }
+})
+$script:AppSearch.Add_TextChanged({Refresh-AppList})
+$refreshApps.Add_Click({if(Confirm-Action 'Refresh app list' 'Reads installed app names and publishers again. It does not remove apps.') {Refresh-AppList}})
+$allAppsButton.Add_Click({if(Confirm-Action 'Select visible apps' 'Checks removable apps currently visible in the list. This only changes selection; nothing is uninstalled.') {foreach($row in $script:AppList.Items){$row.Checked=($row.Tag.CanRemove -and -not $row.Tag.Protected)};Set-Status 'All visible removable apps selected. Review before uninstalling.'}})
+$clearAppsButton.Add_Click({if(Confirm-Action 'Clear app selection' 'Unchecks the selected app rows. It does not change installed apps.') {foreach($row in $script:AppList.Items){$row.Checked=$false};Set-Status 'Selection cleared.'}})
+$uninstallAppsButton.Add_Click({Uninstall-SelectedApps})
+
+$startupTab=New-Tab 'Startup'
+$startupTab.Controls.Add((New-Label 'Choose items that do not need to launch when you sign in. Changes apply to this Windows account and can be restored here.' 20 14 980 38 10))
+$script:StartupSearch=New-Object System.Windows.Forms.TextBox
+$script:StartupSearch.Location=New-Object System.Drawing.Point(20,55);$script:StartupSearch.Size=New-Object System.Drawing.Size(430,28)
+$script:StartupSearch.BackColor=[System.Drawing.Color]::FromArgb(35,42,54);$script:StartupSearch.ForeColor=[System.Drawing.Color]::White
+$startupTab.Controls.Add($script:StartupSearch)
+$refreshStartup=New-Button 'Refresh list' 464 51 120
+$startupTab.Controls.Add($refreshStartup)
+$script:StartupCountLabel=New-Label 'Detecting startup items...' 600 55 370 28 9
+$startupTab.Controls.Add($script:StartupCountLabel)
+$script:StartupList=New-Object System.Windows.Forms.ListView
+$script:StartupList.Location=New-Object System.Drawing.Point(20,94);$script:StartupList.Size=New-Object System.Drawing.Size(700,382);$script:StartupList.Anchor='Top,Bottom,Left'
+$script:StartupList.View='Details';$script:StartupList.CheckBoxes=$true;$script:StartupList.FullRowSelect=$true;$script:StartupList.GridLines=$true
+$script:StartupList.BackColor=[System.Drawing.Color]::FromArgb(29,35,46);$script:StartupList.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
+[void]$script:StartupList.Columns.Add('Startup item',205);[void]$script:StartupList.Columns.Add('Status',85);[void]$script:StartupList.Columns.Add('Location',170);[void]$script:StartupList.Columns.Add('Command or file',230)
+$startupTab.Controls.Add($script:StartupList)
+$startupSide=New-Object System.Windows.Forms.GroupBox
+$startupSide.Text='Before / after';$startupSide.Location=New-Object System.Drawing.Point(738,94);$startupSide.Size=New-Object System.Drawing.Size(250,382);$startupSide.ForeColor=[System.Drawing.Color]::White
+$startupTab.Controls.Add($startupSide)
+$script:StartupBefore=New-Label 'Before: waiting for list' 12 29 224 44 9
+$script:StartupAfter=New-Label 'After: choose a change' 12 78 224 44 9
+$startupSide.Controls.Add($script:StartupBefore);$startupSide.Controls.Add($script:StartupAfter)
+$selectStartupButton=New-Button 'Select enabled' 12 140 220
+$disableStartupButton=New-Button 'Disable selected' 12 186 220
+$restoreStartupButton=New-Button 'Restore selected' 12 232 220
+$clearStartupButton=New-Button 'Clear selection' 12 278 220
+$startupSide.Controls.AddRange([System.Windows.Forms.Control[]]@($selectStartupButton,$disableStartupButton,$restoreStartupButton,$clearStartupButton))
+$startupSide.Controls.Add((New-Label 'Only current-user Run entries and Startup-folder shortcuts are managed.' 12 326 224 42 9))
+$startupTab.Controls.Add((New-Label 'Disabling an item removes its auto-start entry; the saved copy can be restored from this tab.' 20 493 950 34 9))
+$script:StartupSearch.Add_TextChanged({Refresh-StartupList})
+$refreshStartup.Add_Click({if(Confirm-Action 'Refresh startup list' 'Reads this account current startup entries again. It does not enable or disable anything.') {Refresh-StartupList}})
+$selectStartupButton.Add_Click({if(Confirm-Action 'Select enabled startup items' 'Checks startup items currently enabled for this account. It does not disable them.') {foreach($row in $script:StartupList.Items){$row.Checked=[bool]$row.Tag.Enabled};Set-Status 'Enabled startup items selected.'}})
+$disableStartupButton.Add_Click({Disable-SelectedStartup})
+$restoreStartupButton.Add_Click({Restore-SelectedStartup})
+$clearStartupButton.Add_Click({if(Confirm-Action 'Clear startup selection' 'Unchecks selected startup rows. It does not change Windows startup settings.') {foreach($row in $script:StartupList.Items){$row.Checked=$false};Set-Status 'Startup selection cleared.'}})
+
+$systemTab=New-Tab 'System'
+$systemTab.Controls.Add((New-Label 'Open common Windows controls. Review changes in Windows Settings before applying them.' 24 25 920 44 11))
+$startupButton=New-Button 'Startup apps' 24 90 190
+$updateButton=New-Button 'Windows Update' 230 90 190
+$powerButton=New-Button 'Power settings' 436 90 190
+$displayButton=New-Button 'Display settings' 642 90 190
+$browserButton=New-Button 'Default browser' 848 90 150
+$appearanceButton=New-Button 'Performance options' 24 150 220
+$systemTab.Controls.AddRange([System.Windows.Forms.Control[]]@($startupButton,$updateButton,$powerButton,$displayButton,$browserButton,$appearanceButton))
+$startupButton.Add_Click({Open-SettingsAfterConfirm 'Open Startup apps' 'Opens the Windows page where you can review which apps start with Windows. No startup item is changed here.' 'ms-settings:startupapps' 'Opened Startup apps settings.'})
+$updateButton.Add_Click({Open-SettingsAfterConfirm 'Open Windows Update' 'Opens the Windows Update page. No update is installed by opening this page.' 'ms-settings:windowsupdate' 'Opened Windows Update settings.'})
+$powerButton.Add_Click({Open-SettingsAfterConfirm 'Open Power settings' 'Opens Windows power and sleep options. No power setting is changed by opening this page.' 'ms-settings:powersleep' 'Opened Power settings.'})
+$displayButton.Add_Click({Open-SettingsAfterConfirm 'Open Display settings' 'Opens Windows display options. No display setting is changed by opening this page.' 'ms-settings:display' 'Opened Display settings.'})
+$browserButton.Add_Click({Open-SettingsAfterConfirm 'Open Default apps' 'Opens Windows default app settings so you can choose your preferred browser.' 'ms-settings:defaultapps' 'Opened default app settings.'})
+$appearanceButton.Add_Click({if(Confirm-Action 'Adjust visual performance' 'Opens Windows Performance Options, where you can adjust animations, shadows, and other visual effects yourself. This button does not change them.') {Start-Process 'SystemPropertiesPerformance.exe';Set-Status 'Opened Windows Performance Options.'}})
+
+$toolsTab=New-Tab 'Tools'
+$toolsTab.Controls.Add((New-Label 'Optional utilities from their publishers. Tweak ybx opens the official download page; you choose whether to download or install.' 24 24 1000 52 11))
+$toolsTab.Controls.Add((New-Label 'Bulk Crap Uninstaller (BCU)' 24 104 460 32 15))
+$toolsTab.Controls.Add((New-Label 'Finds installed and portable programs, helps remove several apps, and can look for leftover files. Review every removal because its advanced cleanup can delete app data.' 24 142 980 60 10))
+$bcuButton=New-Button 'Open official BCU site' 24 214 220
+$toolsTab.Controls.Add($bcuButton)
+$bcuButton.Add_Click({Open-SettingsAfterConfirm 'Open Bulk Crap Uninstaller site' 'Opens the publisher website. Download and installation are optional and are not performed by Tweak ybx.' 'https://www.bcuninstaller.com/' 'Opened the official BCU website.'})
+$toolsTab.Controls.Add((New-Label 'WizTree' 24 286 460 32 15))
+$toolsTab.Controls.Add((New-Label 'Scans storage and shows which folders and files use the most disk space. Use the results to decide what you recognize and can safely remove; large Windows folders should not be deleted casually.' 24 324 980 60 10))
+$wizTreeButton=New-Button 'Open official WizTree download' 24 396 250
+$toolsTab.Controls.Add($wizTreeButton)
+$wizTreeButton.Add_Click({Open-SettingsAfterConfirm 'Open WizTree download page' 'Opens the official WizTree download page. Tweak ybx does not download or install it.' 'https://www.diskanalyzer.com/download' 'Opened the official WizTree download page.'})
+
+$driversTab=New-Tab 'GPU Drivers'
+$driversTab.Controls.Add((New-Label 'NVIDIA only: review older third-party display driver packages. Removing unused old versions may free some storage and reduce rollback options; it does not promise a speed increase.' 20 14 1030 54 10))
+$script:DriverList=New-Object System.Windows.Forms.ListView
+$script:DriverList.Location=New-Object System.Drawing.Point(20,76);$script:DriverList.Size=New-Object System.Drawing.Size(1050,310);$script:DriverList.Anchor='Top,Left,Right'
+$script:DriverList.View='Details';$script:DriverList.CheckBoxes=$true;$script:DriverList.FullRowSelect=$true;$script:DriverList.GridLines=$true
+$script:DriverList.BackColor=[System.Drawing.Color]::FromArgb(29,35,46);$script:DriverList.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
+[void]$script:DriverList.Columns.Add('Published INF',110);[void]$script:DriverList.Columns.Add('Provider',180);[void]$script:DriverList.Columns.Add('Version',120);[void]$script:DriverList.Columns.Add('Reported INF path',610)
+$driversTab.Controls.Add($script:DriverList)
+$scanDriversButton=New-Button 'Scan older drivers' 20 408 200
+$openDriverPathButton=New-Button 'Open selected file location' 236 408 235
+$removeDriversButton=New-Button 'Remove selected packages' 487 408 240
+$removeDriversButton.BackColor=[System.Drawing.Color]::FromArgb(147,56,56)
+$driversTab.Controls.AddRange([System.Windows.Forms.Control[]]@($scanDriversButton,$openDriverPathButton,$removeDriversButton))
+$scanDriversButton.BringToFront();$openDriverPathButton.BringToFront();$removeDriversButton.BringToFront()
+$script:DriverStatus=New-Label 'Scan to show NVIDIA candidate packages and their paths. Active display driver packages are excluded.' 20 462 1040 46 9
+$driversTab.Controls.Add($script:DriverStatus)
+$scanDriversButton.Add_Click({if(Confirm-Action 'Scan display drivers' 'Reads the installed display driver package inventory. It does not remove or change any driver.') {Refresh-DriverList}})
+$openDriverPathButton.Add_Click({Open-SelectedDriverLocation})
+$removeDriversButton.Add_Click({Remove-SelectedDisplayDrivers})
+
+$maintenanceTab=New-Tab 'Maintenance'
+$maintenanceTab.Controls.Add((New-Label 'Clean user %TEMP% and Windows Temp folders. This frees storage; speed gains vary by PC.' 24 26 980 48 11))
+$cleanButton=New-Button 'Clean temporary files' 24 94 220
+$maintenanceTab.Controls.Add($cleanButton)
+$maintenanceTab.Controls.Add((New-Label 'Files in use are skipped. Temporary file deletion cannot be undone.' 24 148 950 36 9))
+$cleanButton.Add_Click({Clean-Temp})
+$diskCleanupButton=New-Button 'Open Windows Disk Cleanup' 270 94 235
+$maintenanceTab.Controls.Add($diskCleanupButton)
+$diskCleanupButton.Add_Click({if(Confirm-Action 'Open Windows Disk Cleanup' 'Opens Windows Disk Cleanup so you can review categories and choose what to remove. Nothing is deleted by opening the tool.') {Start-Process cleanmgr.exe;Set-Status 'Opened Windows Disk Cleanup.'}})
+$shaderButton=New-Button 'Clear DirectX shader cache' 24 210 260
+$maintenanceTab.Controls.Add($shaderButton)
+$maintenanceTab.Controls.Add((New-Label 'Windows and games rebuild this cache. The first game launch afterward may stutter temporarily.' 24 260 950 38 9))
+$script:ShaderResult=New-Label 'No shader cache cleanup yet.' 24 310 950 32 10
+$maintenanceTab.Controls.Add($script:ShaderResult)
+$shaderButton.Add_Click({Clear-ShaderCache})
+
+$recoveryTab=New-Tab 'Recovery'
+$recoveryTab.Controls.Add((New-Label 'Create a Windows restore point, or restore the settings backed up by this tool.' 24 26 920 42 11))
+$pointButton=New-Button 'Create restore point' 24 90 220
+$restoreButton=New-Button 'Restore saved settings' 260 90 220
+$recoveryTab.Controls.AddRange([System.Windows.Forms.Control[]]@($pointButton,$restoreButton))
+$recoveryTab.Controls.Add((New-Label 'System Restore availability depends on Windows System Protection and free disk space.' 24 150 910 36 9))
+$recoveryTab.Controls.Add((New-Label 'The saved settings backup does not restore uninstalled apps or deleted temporary files.' 24 188 910 36 9))
+$pointButton.Add_Click({
+  if(-not (Confirm-Action 'Create a restore point' 'Asks Windows to save a restore point now. This requires System Protection and available disk space.')) { return }
+  if(-not (Is-Admin)) { Relaunch-Admin '-CreatePointOnStart'; return }
+  if(New-RestorePoint) {Set-Status 'Restore point created.';Show-Notice 'Windows created a restore point.'}
+  else {Set-Status 'Windows could not create a restore point.';Show-Notice 'Windows could not create a restore point. Check that System Protection is enabled and disk space is available.' 'Restore point unavailable' 'Warning'}
+})
+$restoreButton.Add_Click({Restore-SavedSettings})
+
+$footer=New-Object System.Windows.Forms.Panel
+$footer.Dock='Bottom';$footer.Height=42;$footer.BackColor=[System.Drawing.Color]::FromArgb(29,35,46)
+$script:Form.Controls.Add($footer)
+$script:StatusLabel=New-Label 'Ready. Select a category to begin.' 20 10 980 23 9
+$footer.Controls.Add($script:StatusLabel)
+
+if($ApplyOnStart) { Apply-Tweaks @($ApplyOnStart -split ','); exit }
+if($RestoreOnStart) { Restore-SavedSettings; exit }
+if($CreatePointOnStart) {
+  if(New-RestorePoint) { Show-Notice 'Windows created a restore point.' }
+  else { Show-Notice 'Windows could not create a restore point. Check System Protection and available space.' 'Restore point unavailable' 'Warning' }
+  exit
+}
+
+Refresh-AppList
+Refresh-StartupList
+Update-Dashboard
+[void]$script:Form.ShowDialog()

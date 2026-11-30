@@ -1,0 +1,8 @@
+# Local app backups and temporary Windows files
+*.bak
+*.tmp
+Thumbs.db
+desktop.ini
+
+# Local package archives are attached to Releases separately
+*.zip
