@@ -1448,7 +1448,6 @@ $script:LayoutMainTabs={
   if(-not $tabs -or -not $footer){return}
   $tabs.Location=New-Object System.Drawing.Point(18,130)
   $tabs.Size=New-Object System.Drawing.Size([Math]::Max(720,$script:Form.ClientSize.Width-36),[Math]::Max(450,$script:Form.ClientSize.Height-130-$footer.Height-12))
-  if($installTab){Set-CatalogCategoryLayout;Set-CatalogZoomControlLayout;Set-CatalogGridLayout}
 }.GetNewClosure()
 $script:Form.Add_SizeChanged($script:LayoutMainTabs)
 & $script:LayoutMainTabs
