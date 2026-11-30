@@ -41,10 +41,10 @@ The local command-path column is hidden in this screenshot for privacy.
 
 ### One-command launch
 
-Open PowerShell and paste this single line. It downloads the latest PowerShell script from the public repository to your temporary folder and starts it. No folder navigation or ZIP extraction is needed:
+Open PowerShell and paste this single line. This short command downloads the latest launcher, which saves the current app script in your temporary folder and starts it. No folder navigation or ZIP extraction is needed:
 
 ```powershell
-try { [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $p=Join-Path $env:TEMP 'Tweak-ybx.ps1'; Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/y1bx/Tweak-ybx/main/PC-Tweak-Assistant.ps1' -OutFile $p -ErrorAction Stop; Set-ExecutionPolicy -Scope Process Bypass -Force; & $p } catch { Write-Error $_ }
+irm https://raw.githubusercontent.com/y1bx/Tweak-ybx/main/Launch-Tweak-ybx.ps1 | iex
 ```
 
 This bypass applies to the current PowerShell process only. It does not change the computer's permanent execution policy and does not use `iex`. You can review the [PowerShell source](PC-Tweak-Assistant.ps1) before running it.
