@@ -707,7 +707,7 @@ function Set-CatalogGridLayout {
   $scrollX=0;$scrollY=0;if($script:CatalogHScroll){$scrollX=$script:CatalogHScroll.Value};if($script:CatalogVScroll){$scrollY=$script:CatalogVScroll.Value}
   $barWidth=[System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth;$barHeight=[System.Windows.Forms.SystemInformation]::HorizontalScrollBarHeight
   $viewportWidth=[Math]::Max(120,$script:CatalogGrid.ClientSize.Width-$barWidth)
-  $viewportHeight=[Math]::Max(120,$script:CatalogGrid.ClientSize.Height-$barHeight)
+  $viewportHeight=[Math]::Max(120,$script:CatalogGrid.ClientSize.Height)
   $script:CatalogViewport.Location=New-Object System.Drawing.Point(0,0);$script:CatalogViewport.Size=New-Object System.Drawing.Size($viewportWidth,$viewportHeight)
   $script:CatalogVScroll.Location=New-Object System.Drawing.Point($viewportWidth,0);$script:CatalogVScroll.Size=New-Object System.Drawing.Size($barWidth,$viewportHeight)
   $script:CatalogHScroll.Location=New-Object System.Drawing.Point($script:CatalogGrid.Left,($script:CatalogGrid.Top+$viewportHeight));$script:CatalogHScroll.Size=New-Object System.Drawing.Size($viewportWidth,[Math]::Max(22,$barHeight))
@@ -719,7 +719,7 @@ function Set-CatalogGridLayout {
   $desiredWidth=[Math]::Max(96,[int][Math]::Round(160*$scale))
   $cellWidth=$desiredWidth+12;$visibleColumns=[Math]::Max(1,[int][Math]::Floor($availableWidth/[double]$cellWidth))
   $tileWidth=[Math]::Min($desiredWidth,[Math]::Max(80,[int][Math]::Floor($availableWidth/[double]$visibleColumns)-12))
-  $cellWidth=$tileWidth+12;$columns=$visibleColumns+1;$rowHeight=$tileHeight+10;$tileIndex=0
+  $cellWidth=$tileWidth+12;$columns=$visibleColumns;$rowHeight=$tileHeight+8;$tileIndex=0
   $script:CatalogContent.SuspendLayout()
   $script:CatalogTilePositions=@{}
   foreach($tile in $script:CatalogContent.Controls) {
@@ -732,12 +732,13 @@ function Set-CatalogGridLayout {
     $tileIndex++
   }
   $rows=[Math]::Max(1,[int][Math]::Ceiling($tileIndex/[double]$columns))
-  $contentWidth=6+$columns*$cellWidth;$contentHeight=6+$rows*$rowHeight
+  $contentWidth=6+($columns*$cellWidth)-6;$contentHeight=6+($rows*$rowHeight)-8
   $script:CatalogContent.Location=New-Object System.Drawing.Point(0,0);$script:CatalogContent.Size=New-Object System.Drawing.Size($contentWidth,$contentHeight)
   $script:CatalogHScroll.Minimum=0;$script:CatalogHScroll.SmallChange=[Math]::Max(1,$cellWidth);$script:CatalogHScroll.LargeChange=[Math]::Max(1,$viewportWidth);$script:CatalogHScroll.Maximum=[Math]::Max(0,$contentWidth-1)
   $script:CatalogVScroll.Minimum=0;$script:CatalogVScroll.SmallChange=[Math]::Max(1,$rowHeight);$script:CatalogVScroll.LargeChange=[Math]::Max(1,$viewportHeight);$script:CatalogVScroll.Maximum=[Math]::Max(0,$contentHeight-1)
   $maxX=[Math]::Max(0,$script:CatalogHScroll.Maximum-$script:CatalogHScroll.LargeChange+1);$maxY=[Math]::Max(0,$script:CatalogVScroll.Maximum-$script:CatalogVScroll.LargeChange+1)
   $script:CatalogHScroll.Enabled=($maxX -gt 0);$script:CatalogVScroll.Enabled=($maxY -gt 0)
+  if($script:CatalogHScrollTrack){$script:CatalogHScrollTrack.Visible=($maxX -gt 0)}
   $script:CatalogVScroll.BringToFront();if($script:CatalogHScrollTrack){$script:CatalogHScrollTrack.BringToFront()}
   $script:CatalogContent.ResumeLayout($true)
   Set-CatalogGridScroll $scrollX $scrollY
@@ -1146,7 +1147,7 @@ $script:CatalogViewport.Controls.Add($script:CatalogContent)
 $script:CatalogHScroll=New-Object System.Windows.Forms.HScrollBar
 $script:CatalogHScroll.Visible=$false;$script:CatalogHScroll.BackColor=[Drawing.Color]::FromArgb(45,57,74);$installTab.Controls.Add($script:CatalogHScroll)
 $script:CatalogHScrollTrack=New-Object System.Windows.Forms.Panel
-$script:CatalogHScrollTrack.Visible=$true;$script:CatalogHScrollTrack.BackColor=[Drawing.Color]::FromArgb(38,47,61);$script:CatalogHScrollTrack.Cursor=[System.Windows.Forms.Cursors]::Hand;$installTab.Controls.Add($script:CatalogHScrollTrack)
+$script:CatalogHScrollTrack.Visible=$false;$script:CatalogHScrollTrack.BackColor=[Drawing.Color]::FromArgb(38,47,61);$script:CatalogHScrollTrack.Cursor=[System.Windows.Forms.Cursors]::Hand;$installTab.Controls.Add($script:CatalogHScrollTrack)
 $script:CatalogScrollDrag=$false;$script:CatalogScrollDragStart=0;$script:CatalogScrollValueStart=0
 $script:CatalogHScrollTrack.Add_Paint({
   param($sender,$eventArgs)
