@@ -2,7 +2,7 @@
   $ErrorActionPreference = 'Stop'
   try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    $version = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $version = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $uri = "https://raw.githubusercontent.com/y1bx/Tweak-ybx/main/PC-Tweak-Assistant.ps1?refresh=$version"
     $path = Join-Path $env:TEMP 'Tweak-ybx.ps1'
     $logoUri = "https://raw.githubusercontent.com/y1bx/Tweak-ybx/main/assets/ybx-logo.png?refresh=$version"
@@ -18,7 +18,7 @@
     Set-ExecutionPolicy -Scope Process Bypass -Force
     & $path
   } catch {
-    Write-Error $_
+    Write-Error ("Tweak ybx failed: {0}`nFile: {1}`nLine: {2}" -f $_.Exception.Message,$_.InvocationInfo.ScriptName,$_.InvocationInfo.ScriptLineNumber)
   }
 }
 
