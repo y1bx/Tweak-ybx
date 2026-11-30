@@ -62,7 +62,7 @@ The launcher starts Windows PowerShell with an execution-policy bypass scoped to
 
 ### Install
 
-Includes **239 installable applications**, organized by category with search and multi-selection. The card grid wraps to the available width and scrolls vertically; use the mouse wheel or the zoom controls (70%–150%) to adjust card size. Cards show publisher icons from Google's favicon service when available and use a generated initials icon as a fallback. Hover over a card for its description and open-source label. Icons load on demand for cards in view and are cached locally; the app does not download app installers itself.
+Includes **239 installable applications**, organized by category with search and multi-selection. Each entry provides an app name, description, package ID, and publisher icon or initials fallback. Icons are cached locally. Installers are provided by the selected package manager, not bundled with Tweak ybx.
 
 Choose **WinGet** or **Chocolatey**, then install, upgrade, uninstall the selected catalog entries, or upgrade all packages known to the chosen manager. The app displays an explanation and asks before starting a separate PowerShell window where package manager output stays visible. **Update all** may update applications beyond this catalog. Some apps have no ID for one selected package manager and will be skipped. Edge and selected Windows runtime packages are protected from catalog uninstallation; the installed-app management tab also protects Edge and core Windows components. The catalog includes app names, descriptions, categories, package-manager IDs, and publisher links; application icons load from publisher sites.
 
