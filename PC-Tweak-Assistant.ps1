@@ -131,6 +131,21 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
+function New-Label([string]$Text,[int]$X,[int]$Y,[int]$Width,[int]$Height=40,[int]$Size=10) {
+  $control=New-Object System.Windows.Forms.Label
+  $control.Text=$Text;$control.Location=New-Object System.Drawing.Point($X,$Y);$control.Size=New-Object System.Drawing.Size($Width,$Height)
+  $control.ForeColor=[System.Drawing.Color]::FromArgb(215,222,232);$control.Font=New-Object System.Drawing.Font('Segoe UI',$Size);$control.AutoEllipsis=$true
+  return $control
+}
+function New-Button([string]$Text,[int]$X,[int]$Y,[int]$Width=190) {
+  $control=New-Object System.Windows.Forms.Button
+  $control.Text=$Text;$control.Location=New-Object System.Drawing.Point($X,$Y);$control.Size=New-Object System.Drawing.Size($Width,38)
+  $control.FlatStyle='Flat';$control.FlatAppearance.BorderColor=[System.Drawing.Color]::FromArgb(72,88,110)
+  $control.BackColor=[System.Drawing.Color]::FromArgb(45,57,74);$control.ForeColor=[System.Drawing.Color]::White
+  $control.Font=New-Object System.Drawing.Font('Segoe UI Semibold',9)
+  return $control
+}
+
 function Show-Notice([string]$Message,[string]$Title='Tweak ybx',[System.Windows.Forms.MessageBoxIcon]$Icon='Information') {
   [void][System.Windows.Forms.MessageBox]::Show($Message,$Title,[System.Windows.Forms.MessageBoxButtons]::OK,$Icon)
 }
@@ -937,20 +952,6 @@ function New-Tab([string]$Name) {
   $page.Text=$Name;$page.BackColor=[System.Drawing.Color]::FromArgb(22,26,34);$page.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
   [void]$tabs.TabPages.Add($page)
   return $page
-}
-function New-Label([string]$Text,[int]$X,[int]$Y,[int]$Width,[int]$Height=40,[int]$Size=10) {
-  $control=New-Object System.Windows.Forms.Label
-  $control.Text=$Text;$control.Location=New-Object System.Drawing.Point($X,$Y);$control.Size=New-Object System.Drawing.Size($Width,$Height)
-  $control.ForeColor=[System.Drawing.Color]::FromArgb(215,222,232);$control.Font=New-Object System.Drawing.Font('Segoe UI',$Size);$control.AutoEllipsis=$true
-  return $control
-}
-function New-Button([string]$Text,[int]$X,[int]$Y,[int]$Width=190) {
-  $control=New-Object System.Windows.Forms.Button
-  $control.Text=$Text;$control.Location=New-Object System.Drawing.Point($X,$Y);$control.Size=New-Object System.Drawing.Size($Width,38)
-  $control.FlatStyle='Flat';$control.FlatAppearance.BorderColor=[System.Drawing.Color]::FromArgb(72,88,110)
-  $control.BackColor=[System.Drawing.Color]::FromArgb(45,57,74);$control.ForeColor=[System.Drawing.Color]::White
-  $control.Font=New-Object System.Drawing.Font('Segoe UI Semibold',9)
-  return $control
 }
 function Save-AppZoomMetrics($Parent) {
   foreach($control in $Parent.Controls) {
