@@ -914,18 +914,6 @@ $subtitle=New-Object System.Windows.Forms.Label
 $subtitle.Text='Tune Windows your way. Review changes, control startup, and compare before and after.'
 $subtitle.ForeColor=[System.Drawing.Color]::FromArgb(174,184,198);$subtitle.Location=New-Object System.Drawing.Point(107,60);$subtitle.AutoSize=$true
 $header.Controls.Add($subtitle)
-$script:UIZoomOut=New-Button '-' 0 0 32;$script:UIZoomOut.Size=New-Object System.Drawing.Size(32,28);$script:UIZoomOut.Anchor='Top,Right'
-$script:UIZoomLabel=New-Label '100%' 0 0 44 28 9;$script:UIZoomLabel.TextAlign=[System.Drawing.ContentAlignment]::MiddleCenter;$script:UIZoomLabel.Anchor='Top,Right'
-$script:UIZoomIn=New-Button '+' 0 0 32;$script:UIZoomIn.Size=New-Object System.Drawing.Size(32,28);$script:UIZoomIn.Anchor='Top,Right'
-$header.Controls.AddRange([System.Windows.Forms.Control[]]@($script:UIZoomOut,$script:UIZoomLabel,$script:UIZoomIn))
-function Set-AppZoomControlLayout {
-  $x=$header.ClientSize.Width-118
-  $script:UIZoomOut.Location=New-Object System.Drawing.Point($x,18);$script:UIZoomLabel.Location=New-Object System.Drawing.Point(($x+36),18);$script:UIZoomIn.Location=New-Object System.Drawing.Point(($x+84),18)
-}
-$header.Add_SizeChanged({Set-AppZoomControlLayout})
-$script:UIZoomOut.Add_Click({Set-AppZoom -10})
-$script:UIZoomIn.Add_Click({Set-AppZoom 10})
-
 $tabs=New-Object System.Windows.Forms.TabControl
 $tabs.Location=New-Object System.Drawing.Point(18,130);$tabs.Size=New-Object System.Drawing.Size(1128,602);$tabs.Anchor='Top,Bottom,Left,Right'
 $tabs.Font=New-Object System.Drawing.Font('Segoe UI',9)
@@ -991,6 +979,18 @@ function Set-AppZoom([int]$Delta) {
   if($script:UIZoomLabel){$script:UIZoomLabel.Text=('{0}%' -f $newZoom)}
   if($script:CatalogGrid){Render-AppCatalog;Set-CatalogGridLayout}
 }
+$script:UIZoomOut=New-Button '-' 0 0 32;$script:UIZoomOut.Size=New-Object System.Drawing.Size(32,28);$script:UIZoomOut.Anchor='Top,Right'
+$script:UIZoomLabel=New-Label '100%' 0 0 44 28 9;$script:UIZoomLabel.TextAlign=[System.Drawing.ContentAlignment]::MiddleCenter;$script:UIZoomLabel.Anchor='Top,Right'
+$script:UIZoomIn=New-Button '+' 0 0 32;$script:UIZoomIn.Size=New-Object System.Drawing.Size(32,28);$script:UIZoomIn.Anchor='Top,Right'
+$header.Controls.AddRange([System.Windows.Forms.Control[]]@($script:UIZoomOut,$script:UIZoomLabel,$script:UIZoomIn))
+function Set-AppZoomControlLayout {
+  $x=$header.ClientSize.Width-118
+  $script:UIZoomOut.Location=New-Object System.Drawing.Point($x,18);$script:UIZoomLabel.Location=New-Object System.Drawing.Point(($x+36),18);$script:UIZoomIn.Location=New-Object System.Drawing.Point(($x+84),18)
+}
+$header.Add_SizeChanged({Set-AppZoomControlLayout})
+Set-AppZoomControlLayout
+$script:UIZoomOut.Add_Click({Set-AppZoom -10})
+$script:UIZoomIn.Add_Click({Set-AppZoom 10})
 $overviewTab=New-Tab 'Overview'
 $overviewTab.Controls.Add((New-Label 'Your Windows dashboard' 24 20 800 34 16))
 $overviewTab.Controls.Add((New-Label 'Review basic device information before applying changes.' 24 55 900 32 10))
