@@ -983,7 +983,7 @@ function Set-AppZoom([int]$Delta) {
   if($script:BaseTabSelectedFont){$script:TabSelectedFont=New-Object System.Drawing.Font($script:BaseTabSelectedFont.FontFamily,[single]($script:BaseTabSelectedFont.Size*$factor),$script:BaseTabSelectedFont.Style,$script:BaseTabSelectedFont.Unit)}
   if($tabs){$tabs.ItemSize=New-Object System.Drawing.Size([Math]::Max(58,[int][Math]::Round(78*$factor)),[Math]::Max(22,[int][Math]::Round(27*$factor)));$tabs.Invalidate()}
   if($script:UIZoomLabel){$script:UIZoomLabel.Text=('{0}%' -f $newZoom)}
-  if($script:CatalogGrid){Render-AppCatalog;Set-CatalogGridLayout}
+  if($script:CatalogGrid){Set-CatalogGridResponsiveWidth;Render-AppCatalog;Set-CatalogGridLayout}
 }
 $script:UIZoomOut=New-Button '-' 0 0 32;$script:UIZoomOut.Size=New-Object System.Drawing.Size(32,28);$script:UIZoomOut.Anchor='Top,Right'
 $script:UIZoomLabel=New-Label '100%' 0 0 44 28 9;$script:UIZoomLabel.TextAlign=[System.Drawing.ContentAlignment]::MiddleCenter;$script:UIZoomLabel.Anchor='Top,Right'
@@ -1096,8 +1096,13 @@ $installTab.Controls.Add($categoryFlow)
 function Set-CatalogCategoryLayout {
   if($categoryFlow){$categoryFlow.Width=[Math]::Max(240,[Math]::Min(1050,$installTab.ClientSize.Width-40))}
 }
-$installTab.Add_SizeChanged({Set-CatalogZoomControlLayout;Set-CatalogCategoryLayout})
-$script:Form.Add_Shown({Set-CatalogZoomControlLayout;Set-CatalogCategoryLayout})
+function Set-CatalogGridResponsiveWidth {
+  if(-not $script:CatalogGrid -or -not $installTab){return}
+  $targetWidth=[Math]::Max(240,$installTab.ClientSize.Width-$script:CatalogGrid.Left-20)
+  if($script:CatalogGrid.Width -ne $targetWidth){$script:CatalogGrid.Width=$targetWidth}
+}
+$installTab.Add_SizeChanged({Set-CatalogZoomControlLayout;Set-CatalogCategoryLayout;Set-CatalogGridResponsiveWidth})
+$script:Form.Add_Shown({Set-CatalogZoomControlLayout;Set-CatalogCategoryLayout;Set-CatalogGridResponsiveWidth})
 $script:CatalogCategoryButtons=@{}
 $script:CatalogCategories=@('All','Browsers','Communications','Development','Document','Games','Microsoft Tools','Multimedia Tools','Pro Tools','Selfhosted Tools','Utilities')
 foreach($category in $script:CatalogCategories) {
@@ -1135,9 +1140,10 @@ $clearCatalogButton=New-Button 'Clear selection' 8 349 148
 $installedCatalogButton=New-Button 'Show installed apps' 8 392 148
 $actionPanel.Controls.AddRange([System.Windows.Forms.Control[]]@($clearCatalogButton,$installedCatalogButton))
 $script:CatalogGrid=New-Object System.Windows.Forms.Panel
-$script:CatalogGrid.Location=New-Object System.Drawing.Point(195,132);$script:CatalogGrid.Size=New-Object System.Drawing.Size(875,430);$script:CatalogGrid.Anchor='Top,Bottom,Left,Right'
+$script:CatalogGrid.Location=New-Object System.Drawing.Point(195,132);$script:CatalogGrid.Size=New-Object System.Drawing.Size(875,430);$script:CatalogGrid.Anchor='Top,Bottom,Left'
 $script:CatalogGrid.AutoScroll=$false;$script:CatalogGrid.BackColor=[Drawing.Color]::FromArgb(23,28,37)
 $installTab.Controls.Add($script:CatalogGrid)
+Set-CatalogGridResponsiveWidth
 $script:CatalogViewport=New-Object System.Windows.Forms.Panel
 $script:CatalogViewport.Location=New-Object System.Drawing.Point(0,0);$script:CatalogViewport.Size=$script:CatalogGrid.ClientSize;$script:CatalogViewport.Anchor='Top,Bottom,Left,Right';$script:CatalogViewport.BackColor=[Drawing.Color]::FromArgb(23,28,37)
 $script:CatalogGrid.Controls.Add($script:CatalogViewport)
