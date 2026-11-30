@@ -621,16 +621,17 @@ function New-AppPlaceholder([string]$Name,[int]$Size=24) {
   return $image
 }
 function Request-AppIcon($App,$Tile) {
+  $appKey=[string]$App.Key
+  if($script:LoadedIcons.ContainsKey($appKey) -or $script:RequestedIcons.ContainsKey($appKey)){return}
   $iconSize=[Math]::Max(16,[int][Math]::Round(24*$script:CatalogZoom*$script:AppZoom/10000.0))
   $cacheDir=Join-Path $script:StateDir 'AppIcons'
   try { New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null } catch { return }
   $md5=[Security.Cryptography.MD5]::Create();$hash=[BitConverter]::ToString($md5.ComputeHash([Text.Encoding]::UTF8.GetBytes([string]$App.Key))).Replace('-','');$md5.Dispose()
   $cacheFile=Join-Path $cacheDir ($hash+'.bin')
   if(Test-Path -LiteralPath $cacheFile) {
-    try { $stream=[IO.File]::OpenRead($cacheFile);$source=[Drawing.Image]::FromStream($stream);$copy=New-Object Drawing.Bitmap($source,$iconSize,$iconSize);$source.Dispose();$stream.Dispose();if(-not $Tile.IsDisposed){$old=$Tile.Image;$Tile.Image=$copy;if($old){$old.Dispose()}};return } catch { }
+    try { $stream=[IO.File]::OpenRead($cacheFile);$source=[Drawing.Image]::FromStream($stream);$copy=New-Object Drawing.Bitmap($source,$iconSize,$iconSize);$source.Dispose();$stream.Dispose();if(-not $Tile.IsDisposed){$old=$Tile.Image;$Tile.Image=$copy;if($old){$old.Dispose()};$script:LoadedIcons[$appKey]=$true};return } catch { }
   }
-  if($script:RequestedIcons.ContainsKey([string]$App.Key)){return}
-  $script:RequestedIcons[[string]$App.Key]=$true
+  $script:RequestedIcons[$appKey]=$true
   try {
     if(-not $App.Website){return};$site=[Uri]$App.Website;if($site.Scheme -ne 'https' -or -not $site.Host){return};$uri=[Uri]::new(('https://www.google.com/s2/favicons?domain={0}&sz=64' -f [Uri]::EscapeDataString($site.Host)))
     [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
@@ -641,7 +642,7 @@ function Request-AppIcon($App,$Tile) {
         if($eventArgs.Error -or $eventArgs.Cancelled -or -not $eventArgs.Result -or $eventArgs.Result.Length -lt 16){return}
         [IO.File]::WriteAllBytes($cacheRef,$eventArgs.Result)
         $mem=[IO.MemoryStream]::new($eventArgs.Result);$source=[Drawing.Image]::FromStream($mem);$size=[Math]::Max(16,[int][Math]::Round(24*$script:CatalogZoom*$script:AppZoom/10000.0));$copy=New-Object Drawing.Bitmap($source,$size,$size);$source.Dispose();$mem.Dispose()
-        if($script:CatalogGrid -and -not $script:CatalogGrid.IsDisposed){$invoke={if($script:CatalogGrid -and -not $script:CatalogGrid.IsDisposed){foreach($candidate in $script:CatalogGrid.Controls){if($candidate.Tag -and [string]$candidate.Tag.Key -eq $keyRef){$old=$candidate.Image;$candidate.Image=$copy;if($old){$old.Dispose()};break}}}}.GetNewClosure();$null=$script:CatalogGrid.BeginInvoke([Action]$invoke)}
+        if($script:CatalogContent -and -not $script:CatalogContent.IsDisposed){$invoke={if($script:CatalogContent -and -not $script:CatalogContent.IsDisposed){foreach($candidate in $script:CatalogContent.Controls){if($candidate.Tag -and [string]$candidate.Tag.Key -eq $keyRef){$old=$candidate.Image;$candidate.Image=$copy;if($old){$old.Dispose()};$script:LoadedIcons[$keyRef]=$true;break}}}}.GetNewClosure();$null=$script:CatalogContent.BeginInvoke([Action]$invoke)}
       } catch { } finally { $sender.Dispose() }
     }.GetNewClosure()
     $client.add_DownloadDataCompleted($handler);$client.DownloadDataAsync($uri)
@@ -693,11 +694,13 @@ function Set-CatalogGridScroll([int]$X,[int]$Y) {
 }
 function Apply-CatalogGridScroll {
   if(-not $script:CatalogGrid -or -not $script:CatalogContent){return}
+  $script:CatalogContent.SuspendLayout()
   foreach($tile in $script:CatalogContent.Controls){
     if(-not $tile.Tag){continue}
     $position=$script:CatalogTilePositions[[string]$tile.Tag.Key]
     if($position){$tile.Location=New-Object System.Drawing.Point(($position.X-$script:CatalogHScroll.Value),($position.Y-$script:CatalogVScroll.Value))}
   }
+  $script:CatalogContent.ResumeLayout($false)
 }
 function Set-CatalogGridLayout {
   if(-not $script:CatalogGrid -or -not $script:CatalogContent){return}
@@ -743,6 +746,7 @@ function Render-AppCatalog {
   if(-not $script:CatalogGrid -or -not $script:Catalog){return}
   $script:CatalogGrid.SuspendLayout()
   foreach($control in @($script:CatalogContent.Controls)){if($control.Image){$control.Image.Dispose()};$control.Dispose()}
+  $script:LoadedIcons=@{}
   $query=$script:CatalogSearch.Text.Trim();$installedNames=@()
   if($script:CatalogInstalledOnly){try{$installedNames=@(Get-InstalledApps | ForEach-Object {$_.Name})}catch{}}
   $visible=@($script:Catalog | Where-Object {
@@ -1063,7 +1067,7 @@ try {
   }
 } catch {$script:Catalog=@()}
 if(-not $script:Catalog.Count){$installTab.Controls.Add((New-Label 'The app catalog is missing. Download the project ZIP or use the GitHub one-line launcher while online.' 20 46 1000 30 10))}
-$script:CatalogSelected=@{};$script:CatalogCategory='All';$script:CatalogInstalledOnly=$false;$script:RequestedIcons=@{};$script:CatalogZoom=100;$script:AppZoom=100
+$script:CatalogSelected=@{};$script:CatalogCategory='All';$script:CatalogInstalledOnly=$false;$script:RequestedIcons=@{};$script:LoadedIcons=@{};$script:CatalogZoom=100;$script:AppZoom=100
 $script:CatalogSearch=New-Object System.Windows.Forms.TextBox
 $script:CatalogSearch.Location=New-Object System.Drawing.Point(20,45);$script:CatalogSearch.Size=New-Object System.Drawing.Size(360,28)
 $script:CatalogSearch.BackColor=[Drawing.Color]::FromArgb(35,42,54);$script:CatalogSearch.ForeColor=[Drawing.Color]::White
@@ -1199,7 +1203,7 @@ $updateSelectedButton.Add_Click({Start-CatalogPackageJob 'Upgrade' @($script:Cat
 $uninstallSelectedButton.Add_Click({Start-CatalogPackageJob 'Uninstall' @($script:CatalogSelected.Values) $script:CatalogManager})
 $upgradeAllButton.Add_Click({Start-CatalogPackageJob 'UpgradeAll' @() $script:CatalogManager})
 Render-AppCatalog
-$tabs.Add_SelectedIndexChanged({if($tabs.SelectedTab -eq $installTab){Render-AppCatalog}})
+$tabs.Add_SelectedIndexChanged({if($tabs.SelectedTab -eq $installTab){Load-VisibleCatalogIcons}})
 $tweaksTab=New-Tab 'Tweaks'
 $tweaksTab.AutoScroll=$true
 $tweaksTab.Controls.Add((New-Label 'Preset level' 22 20 150 26 11))
@@ -1444,14 +1448,8 @@ $script:Form.Controls.Add($footer)
 $script:StatusLabel=New-Label 'Ready. Select a category to begin.' 20 10 980 23 9
 $footer.Controls.Add($script:StatusLabel)
 
-$script:LayoutMainTabs={
-  if(-not $tabs -or -not $footer){return}
-  $tabs.Location=New-Object System.Drawing.Point(18,130)
-  $tabs.Size=New-Object System.Drawing.Size([Math]::Max(720,$script:Form.ClientSize.Width-36),[Math]::Max(450,$script:Form.ClientSize.Height-130-$footer.Height-12))
-}.GetNewClosure()
-$script:Form.Add_SizeChanged($script:LayoutMainTabs)
-& $script:LayoutMainTabs
-
+$tabs.Location=New-Object System.Drawing.Point(18,130)
+$tabs.Size=New-Object System.Drawing.Size([Math]::Max(720,$script:Form.ClientSize.Width-36),[Math]::Max(450,$script:Form.ClientSize.Height-130-$footer.Height-12))
 $script:AppZoomMetrics=New-Object System.Collections.ArrayList
 foreach($page in $tabs.TabPages){$page.AutoScroll=$true;Save-AppZoomMetrics $page}
 
