@@ -1,4 +1,4 @@
-﻿param([string]$ApplyOnStart, [switch]$RestoreOnStart, [switch]$CreatePointOnStart)
+param([string]$ApplyOnStart, [switch]$RestoreOnStart, [switch]$CreatePointOnStart)
 
 $ErrorActionPreference = 'Stop'
 $script:StateDir = Join-Path $env:LOCALAPPDATA 'Tweak-ybx'
@@ -15,7 +15,13 @@ $script:Items = @(
   @{Key='PowerPlan'; Name='High-performance power plan'; Description='Selects Windows High performance mode when available. This can increase power use and heat.'},
   @{Key='ConsumerFeatures'; Name='Turn off suggested consumer apps'; Description='Stops Windows from automatically suggesting some consumer apps for this account. Existing apps are not removed.'},
   @{Key='DeliveryOptimization'; Name='Limit Delivery Optimization sharing'; Description='Turns off peer-to-peer update sharing. Windows Update still works, but may use more internet data.'},
-  @{Key='EndTask'; Name='Add End task to taskbar menu'; Description='Adds an End task command to supported Windows 11 taskbar menus. It can close apps without saving.'}
+  @{Key='EndTask'; Name='Add End task to taskbar menu'; Description='Adds an End task command to supported Windows 11 taskbar menus. It can close apps without saving.'},
+  @{Key='DarkTheme'; Name='Use dark Windows app and system theme'; Description='Switches Windows and supported apps to dark mode for this account. Sign out may be needed.'},
+  @{Key='FileExtensions'; Name='Show file name extensions'; Description='Shows endings such as .txt and .jpg in File Explorer; renaming them can affect file types.'},
+  @{Key='HiddenFiles'; Name='Show hidden files'; Description='Shows hidden files in File Explorer. Avoid changing hidden Windows or app files.'},
+  @{Key='MouseAcceleration'; Name='Turn off mouse acceleration'; Description='Uses a more consistent pointer distance for a given mouse movement; pointer feel may change.'},
+  @{Key='CenterTaskbar'; Name='Center taskbar icons (Windows 11)'; Description='Centers taskbar icons. This is a layout preference and applies on supported Windows 11 versions.'},
+  @{Key='LongPaths'; Name='Enable long file paths'; Description='Allows supporting apps to use longer paths. Older apps may still keep the traditional limit.'}
 )
 $script:PresetKeys = @{
   'Light'=@('Transparency')
@@ -53,6 +59,19 @@ $script:RegistryTweaks = @{
   'ConsumerFeatures'=@(@{Path='HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent';Name='DisableWindowsConsumerFeatures';Value=1;Kind='DWord'})
   'DeliveryOptimization'=@(@{Path='HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization';Name='DODownloadMode';Value=0;Kind='DWord'})
   'EndTask'=@(@{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced';Name='TaskbarEndTask';Value=1;Kind='DWord'})
+  'DarkTheme'=@(
+    @{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize';Name='AppsUseLightTheme';Value=0;Kind='DWord'},
+    @{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize';Name='SystemUsesLightTheme';Value=0;Kind='DWord'}
+  )
+  'FileExtensions'=@(@{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced';Name='HideFileExt';Value=0;Kind='DWord'})
+  'HiddenFiles'=@(@{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced';Name='Hidden';Value=1;Kind='DWord'})
+  'MouseAcceleration'=@(
+    @{Path='HKCU:\Control Panel\Mouse';Name='MouseSpeed';Value='0';Kind='String'},
+    @{Path='HKCU:\Control Panel\Mouse';Name='MouseThreshold1';Value='0';Kind='String'},
+    @{Path='HKCU:\Control Panel\Mouse';Name='MouseThreshold2';Value='0';Kind='String'}
+  )
+  'CenterTaskbar'=@(@{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced';Name='TaskbarAl';Value=1;Kind='DWord'})
+  'LongPaths'=@(@{Path='HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem';Name='LongPathsEnabled';Value=1;Kind='DWord'})
 }
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -520,6 +539,7 @@ $script:Form.BackColor=[System.Drawing.Color]::FromArgb(22,26,34)
 $script:Form.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
 $script:Form.Font=New-Object System.Drawing.Font('Segoe UI',9)
 $script:Form.AutoScaleMode='Dpi'
+$script:Form.FormBorderStyle=[System.Windows.Forms.FormBorderStyle]::Sizable
 
 $header=New-Object System.Windows.Forms.Panel
 $header.Dock='Top';$header.Height=118
@@ -536,7 +556,27 @@ $header.Controls.Add($subtitle)
 
 $tabs=New-Object System.Windows.Forms.TabControl
 $tabs.Location=New-Object System.Drawing.Point(18,130);$tabs.Size=New-Object System.Drawing.Size(1128,602);$tabs.Anchor='Top,Bottom,Left,Right'
-$tabs.Font=New-Object System.Drawing.Font('Segoe UI',10)
+$tabs.Font=New-Object System.Drawing.Font('Segoe UI Semibold',10)
+$tabs.DrawMode=[System.Windows.Forms.TabDrawMode]::OwnerDrawFixed
+$tabs.ItemSize=New-Object System.Drawing.Size(94,34)
+$tabs.SizeMode=[System.Windows.Forms.TabSizeMode]::Fixed
+$tabs.Add_DrawItem({
+  param($sender,$eventArgs)
+  $g=$eventArgs.Graphics;$g.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+  $rect=$eventArgs.Bounds;$rect.Inflate(-2,-2)
+  $path=New-Object System.Drawing.Drawing2D.GraphicsPath
+  $r=8;$d=$r*2
+  $path.AddArc($rect.X,$rect.Y,$d,$d,180,90);$path.AddArc($rect.Right-$d,$rect.Y,$d,$d,270,90)
+  $path.AddArc($rect.Right-$d,$rect.Bottom-$d,$d,$d,0,90);$path.AddArc($rect.X,$rect.Bottom-$d,$d,$d,90,90);$path.CloseFigure()
+  $active=($eventArgs.Index -eq $sender.SelectedIndex)
+  $brush=New-Object System.Drawing.SolidBrush($(if($active){[System.Drawing.Color]::FromArgb(47,91,151)}else{[System.Drawing.Color]::FromArgb(35,42,54)}))
+  $pen=New-Object System.Drawing.Pen($(if($active){[System.Drawing.Color]::FromArgb(105,166,255)}else{[System.Drawing.Color]::FromArgb(76,91,113)}),1)
+  $g.FillPath($brush,$path);$g.DrawPath($pen,$path)
+  $textBrush=New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(235,240,248))
+  $fmt=New-Object System.Drawing.StringFormat;$fmt.Alignment=[System.Drawing.StringAlignment]::Center;$fmt.LineAlignment=[System.Drawing.StringAlignment]::Center
+  $g.DrawString($sender.TabPages[$eventArgs.Index].Text,$sender.Font,$textBrush,$eventArgs.Bounds,$fmt)
+  $fmt.Dispose();$textBrush.Dispose();$pen.Dispose();$brush.Dispose();$path.Dispose()
+})
 $script:Form.Controls.Add($tabs)
 function New-Tab([string]$Name) {
   $page=New-Object System.Windows.Forms.TabPage
@@ -556,6 +596,17 @@ function New-Button([string]$Text,[int]$X,[int]$Y,[int]$Width=190) {
   $control.FlatStyle='Flat';$control.FlatAppearance.BorderColor=[System.Drawing.Color]::FromArgb(72,88,110)
   $control.BackColor=[System.Drawing.Color]::FromArgb(45,57,74);$control.ForeColor=[System.Drawing.Color]::White
   $control.Font=New-Object System.Drawing.Font('Segoe UI Semibold',9)
+  $shape=New-Object System.Drawing.Drawing2D.GraphicsPath;$d=12
+  $shape.AddArc(0,0,$d,$d,180,90);$shape.AddArc($Width-$d,0,$d,$d,270,90);$shape.AddArc($Width-$d,38-$d,$d,$d,0,90);$shape.AddArc(0,38-$d,$d,$d,90,90);$shape.CloseFigure()
+  $control.Region=New-Object System.Drawing.Region($shape);$shape.Dispose()
+  $control.Add_Paint({
+    param($sender,$eventArgs)
+    $g=$eventArgs.Graphics;$g.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $rect=New-Object System.Drawing.Rectangle(0,0,$sender.Width-1,$sender.Height-1)
+    $path=New-Object System.Drawing.Drawing2D.GraphicsPath;$d=12
+    $path.AddArc($rect.X,$rect.Y,$d,$d,180,90);$path.AddArc($rect.Right-$d,$rect.Y,$d,$d,270,90);$path.AddArc($rect.Right-$d,$rect.Bottom-$d,$d,$d,0,90);$path.AddArc($rect.X,$rect.Bottom-$d,$d,$d,90,90);$path.CloseFigure()
+    $p=New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(86,112,145));$g.DrawPath($p,$path);$p.Dispose();$path.Dispose()
+  })
   return $control
 }
 $overviewTab=New-Tab 'Overview'
@@ -615,11 +666,16 @@ $tweaksTab.Controls.Add($script:PresetSummary)
 $list=New-Object System.Windows.Forms.ListView
 $list.Location=New-Object System.Drawing.Point(22,103);$list.Size=New-Object System.Drawing.Size(1060,340);$list.Anchor='Top,Bottom,Left,Right'
 $list.View='Details';$list.CheckBoxes=$true;$list.FullRowSelect=$true;$list.GridLines=$true
+$list.Groups.Clear()
+$essentialGroup=New-Object System.Windows.Forms.ListViewGroup('Essential tweaks',[System.Windows.Forms.HorizontalAlignment]::Left)
+$advancedGroup=New-Object System.Windows.Forms.ListViewGroup('Optional preferences',[System.Windows.Forms.HorizontalAlignment]::Left)
+[void]$list.Groups.Add($essentialGroup);[void]$list.Groups.Add($advancedGroup)
 $list.BackColor=[System.Drawing.Color]::FromArgb(29,35,46);$list.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
 [void]$list.Columns.Add('Tweak',250);[void]$list.Columns.Add('What happens',770)
 foreach($item in $script:Items) {
   $row=New-Object System.Windows.Forms.ListViewItem($item.Name)
   [void]$row.SubItems.Add($item.Description);$row.Tag=$item.Key
+  if($item.Key -in @('DarkTheme','FileExtensions','HiddenFiles','MouseAcceleration','CenterTaskbar','LongPaths')) {$row.Group=$advancedGroup}else{$row.Group=$essentialGroup}
   [void]$list.Items.Add($row)
 }
 $tweaksTab.Controls.Add($list)
