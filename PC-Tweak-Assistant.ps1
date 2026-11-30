@@ -1452,7 +1452,7 @@ $footer.Controls.Add($script:StatusLabel)
 $tabs.Location=New-Object System.Drawing.Point(18,130)
 $tabs.Size=New-Object System.Drawing.Size([Math]::Max(720,$script:Form.ClientSize.Width-36),[Math]::Max(450,$script:Form.ClientSize.Height-130-$footer.Height-12))
 $script:AppZoomMetrics=New-Object System.Collections.ArrayList
-foreach($page in $tabs.TabPages){$page.AutoScroll=$true;Save-AppZoomMetrics $page}
+foreach($page in $tabs.TabPages){if($page -ne $installTab){$page.AutoScroll=$true};Save-AppZoomMetrics $page}
 
 if($ApplyOnStart) { Apply-Tweaks @($ApplyOnStart -split ','); exit }
 if($ApplyMpo) { Apply-MpoSetting $ApplyMpo; exit }
