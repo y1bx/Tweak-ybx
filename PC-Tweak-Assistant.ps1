@@ -1008,20 +1008,31 @@ $script:CatalogSearch.BackColor=[Drawing.Color]::FromArgb(35,42,54);$script:Cata
 $installTab.Controls.Add($script:CatalogSearch)
 $script:CatalogResultsLabel=New-Label 'Loading catalog...' 394 49 500 24 9
 $installTab.Controls.Add($script:CatalogResultsLabel)
-$zoomX=[Math]::Max(900,$installTab.ClientSize.Width-176)
-$zoomOutButton=New-Button '-' $zoomX 42 34
-$script:CatalogZoomLabel=New-Label '100%' ($zoomX+39) 48 48 22 9
-$zoomInButton=New-Button '+' ($zoomX+92) 42 34
-foreach($zoomControl in @($zoomOutButton,$script:CatalogZoomLabel,$zoomInButton)){$zoomControl.Anchor='Top,Right';$installTab.Controls.Add($zoomControl)}
-$zoomOutButton.Add_Click({Set-CatalogZoom -10})
-$zoomInButton.Add_Click({Set-CatalogZoom 10})
+$script:CatalogZoomOutButton=New-Button '-' 0 42 34
+$script:CatalogZoomLabel=New-Label '100%' 0 48 42 22 9
+$script:CatalogZoomInButton=New-Button '+' 0 42 34
+foreach($zoomControl in @($script:CatalogZoomOutButton,$script:CatalogZoomLabel,$script:CatalogZoomInButton)){$zoomControl.Anchor='Top,Left';$installTab.Controls.Add($zoomControl)}
+function Set-CatalogZoomControlLayout {
+  if(-not $script:CatalogZoomOutButton){return}
+  $zoomX=[Math]::Max(0,$installTab.ClientSize.Width-134)
+  $script:CatalogZoomOutButton.Location=New-Object System.Drawing.Point($zoomX,42)
+  $script:CatalogZoomLabel.Location=New-Object System.Drawing.Point(($zoomX+40),48)
+  $script:CatalogZoomInButton.Location=New-Object System.Drawing.Point(($zoomX+88),42)
+  $script:CatalogResultsLabel.Width=[Math]::Max(120,($zoomX-404))
+}
+$installTab.Add_SizeChanged({Set-CatalogZoomControlLayout})
+$script:Form.Add_Shown({Set-CatalogZoomControlLayout})
+$script:CatalogZoomOutButton.Add_Click({Set-CatalogZoom -10})
+$script:CatalogZoomInButton.Add_Click({Set-CatalogZoom 10})
 $categoryFlow=New-Object System.Windows.Forms.FlowLayoutPanel
-$categoryFlow.Location=New-Object System.Drawing.Point(20,79);$categoryFlow.Size=New-Object System.Drawing.Size(1050,43);$categoryFlow.WrapContents=$false;$categoryFlow.AutoScroll=$true;$categoryFlow.FlowDirection='LeftToRight'
+$categoryFlow.Location=New-Object System.Drawing.Point(20,79);$categoryFlow.Size=New-Object System.Drawing.Size(1050,43);$categoryFlow.Anchor='Top,Left,Right';$categoryFlow.WrapContents=$false;$categoryFlow.AutoScroll=$false;$categoryFlow.FlowDirection='LeftToRight'
 $installTab.Controls.Add($categoryFlow)
 $script:CatalogCategoryButtons=@{}
 $script:CatalogCategories=@('All','Browsers','Communications','Development','Document','Games','Microsoft Tools','Multimedia Tools','Pro Tools','Selfhosted Tools','Utilities')
 foreach($category in $script:CatalogCategories) {
-  $catButton=New-Button $category 0 0 ([Math]::Max(74,[Math]::Min(132,($category.Length*7+24))))
+  $categoryLabel=$category
+  switch($category){'Communications'{$categoryLabel='Comms'};'Document'{$categoryLabel='Documents'};'Microsoft Tools'{$categoryLabel='MS Tools'};'Multimedia Tools'{$categoryLabel='Multimedia'};'Selfhosted Tools'{$categoryLabel='Selfhosted'}}
+  $catButton=New-Button $categoryLabel 0 0 ([Math]::Max(74,[Math]::Min(122,($categoryLabel.Length*6+18))))
   $catButton.Height=30;$catButton.Tag=$category
   $catButton.Add_Click({
     param($sender,$eventArgs)
@@ -1061,6 +1072,7 @@ $script:CatalogVScroll=New-Object System.Windows.Forms.Panel
 $script:CatalogVScroll.Width=18;$script:CatalogVScroll.Dock='Right';$script:CatalogVScroll.BackColor=[Drawing.Color]::FromArgb(29,35,46);$script:CatalogVScroll.Cursor=[System.Windows.Forms.Cursors]::Hand
 [void]$script:CatalogGrid.Controls.Add($script:CatalogVScroll)
 $script:CatalogVScroll.Add_Paint({
+  param($sender,$eventArgs)
   $g=$eventArgs.Graphics;$g.SmoothingMode=[Drawing.Drawing2D.SmoothingMode]::AntiAlias
   $geo=Get-CatalogScrollThumbGeometry;$trackBrush=New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(37,44,57))
   $g.FillRectangle($trackBrush,6,4,6,[Math]::Max(1,$script:CatalogVScroll.ClientSize.Height-8));$trackBrush.Dispose()
