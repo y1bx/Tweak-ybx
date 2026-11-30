@@ -4,12 +4,20 @@ An English-language PowerShell desktop assistant for reviewing Windows settings,
 
 > **Before you start:** Read each confirmation carefully. This app can make system changes when you approve them. A restore point cannot recover uninstalled apps or deleted files. No tweak guarantees a measurable speed increase.
 
+## Latest update
+
+Tweak ybx has been updated with a more responsive layout. The app catalog adjusts to the available window width, its cards wrap into rows, and the page can still scroll vertically. The layout is recalculated when the app opens or its window changes size. This release also refreshes the screenshots and clarifies what each tab does.
+
 ## Screenshots
 
 These are screenshots supplied by the project owner from Tweak ybx.
 
 ### Overview
 ![Tweak ybx Overview](docs/images/overview.png)
+
+### Install
+Browse the catalog, search by app name or description, filter by category, select multiple apps, then choose an install or update action.
+![Tweak ybx Install](docs/images/install.png)
 
 ### Tweaks
 ![Tweak ybx Tweaks](docs/images/tweaks.png)
@@ -47,7 +55,7 @@ Open PowerShell and paste this single line. This short command downloads the lat
 irm https://raw.githubusercontent.com/y1bx/Tweak-ybx/main/Launch-Tweak-ybx.ps1 | iex
 ```
 
-This bypass applies to the current PowerShell process only. It does not change the computer's permanent execution policy and does not use `iex`. You can review the [PowerShell source](PC-Tweak-Assistant.ps1) before running it.
+The command uses `iex` to start the small launcher script from this project's GitHub repository. The launcher downloads the app script into your temporary folder, checks its PowerShell syntax, and then starts it. Its execution-policy bypass applies to that PowerShell process only; it does not change the computer's permanent policy. You can review the [PowerShell source](PC-Tweak-Assistant.ps1) before running it.
 
 ### Run from the downloaded ZIP
 
@@ -175,4 +183,3 @@ THIRD-PARTY-NOTICES.md   Third-party license notices
 ## License
 
 Released under the MIT License. See [LICENSE](LICENSE).
-
