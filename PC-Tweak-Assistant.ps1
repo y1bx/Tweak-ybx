@@ -738,7 +738,7 @@ function Set-CatalogGridLayout {
   $script:CatalogVScroll.Minimum=0;$script:CatalogVScroll.SmallChange=[Math]::Max(1,$rowHeight);$script:CatalogVScroll.LargeChange=[Math]::Max(1,$viewportHeight);$script:CatalogVScroll.Maximum=[Math]::Max(0,$contentHeight-1)
   $maxX=[Math]::Max(0,$script:CatalogHScroll.Maximum-$script:CatalogHScroll.LargeChange+1);$maxY=[Math]::Max(0,$script:CatalogVScroll.Maximum-$script:CatalogVScroll.LargeChange+1)
   $script:CatalogHScroll.Enabled=($maxX -gt 0);$script:CatalogVScroll.Enabled=($maxY -gt 0)
-  if($script:CatalogHScrollTrack){$script:CatalogHScrollTrack.Visible=($maxX -gt 0)}
+  if($script:CatalogHScrollTrack){$script:CatalogHScrollTrack.Visible=$true;$script:CatalogHScrollTrack.Enabled=($maxX -gt 0);if($maxX -gt 0){$script:CatalogHScrollTrack.Cursor=[System.Windows.Forms.Cursors]::Hand}else{$script:CatalogHScrollTrack.Cursor=[System.Windows.Forms.Cursors]::Default}}
   $script:CatalogVScroll.BringToFront();if($script:CatalogHScrollTrack){$script:CatalogHScrollTrack.BringToFront()}
   $script:CatalogContent.ResumeLayout($true)
   Set-CatalogGridScroll $scrollX $scrollY
