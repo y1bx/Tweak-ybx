@@ -615,16 +615,16 @@ function Request-AppIcon($App,$Tile) {
   if($script:RequestedIcons.ContainsKey([string]$App.Key)){return}
   $script:RequestedIcons[[string]$App.Key]=$true
   try {
-    if(-not $App.Website){return};$site=[Uri]$App.Website;if($site.Scheme -ne 'https' -or -not $site.Host){return};$uri=[Uri]::new(('https://{0}/favicon.ico' -f $site.Host))
+    if(-not $App.Website){return};$site=[Uri]$App.Website;if($site.Scheme -ne 'https' -or -not $site.Host){return};$uri=[Uri]::new(('https://www.google.com/s2/favicons?domain={0}&sz=64' -f [Uri]::EscapeDataString($site.Host)))
     [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
-    $client=New-Object System.Net.WebClient;$tileRef=$Tile;$cacheRef=$cacheFile
+    $client=New-Object System.Net.WebClient;$cacheRef=$cacheFile;$keyRef=[string]$App.Key
     $handler={
       param($sender,$eventArgs)
       try {
         if($eventArgs.Error -or $eventArgs.Cancelled -or -not $eventArgs.Result -or $eventArgs.Result.Length -lt 16){return}
         [IO.File]::WriteAllBytes($cacheRef,$eventArgs.Result)
         $mem=[IO.MemoryStream]::new($eventArgs.Result);$source=[Drawing.Image]::FromStream($mem);$copy=New-Object Drawing.Bitmap($source);$source.Dispose();$mem.Dispose()
-        if(-not $tileRef.IsDisposed){$invoke={if(-not $tileRef.IsDisposed){$old=$tileRef.Image;$tileRef.Image=$copy;if($old){$old.Dispose()}}}.GetNewClosure();$null=$tileRef.BeginInvoke([Action]$invoke)}
+        if($script:CatalogGrid -and -not $script:CatalogGrid.IsDisposed){$invoke={if($script:CatalogGrid -and -not $script:CatalogGrid.IsDisposed){foreach($candidate in $script:CatalogGrid.Controls){if($candidate.Tag -and [string]$candidate.Tag.Key -eq $keyRef){$old=$candidate.Image;$candidate.Image=$copy;if($old){$old.Dispose()};break}}}}.GetNewClosure();$null=$script:CatalogGrid.BeginInvoke([Action]$invoke)}
       } catch { } finally { $sender.Dispose() }
     }.GetNewClosure()
     $client.add_DownloadDataCompleted($handler);$client.DownloadDataAsync($uri)
@@ -632,6 +632,11 @@ function Request-AppIcon($App,$Tile) {
 }
 function Refresh-CatalogSelectionCount {
   if($script:CatalogSelectionLabel){$script:CatalogSelectionLabel.Text=('Selected apps: {0}' -f $script:CatalogSelected.Count)}
+}
+function Test-CatalogSearchMatch([string]$Value,[string]$Query) {
+  if([string]::IsNullOrWhiteSpace($Query)){return $true}
+  $pattern='*'+[System.Management.Automation.WildcardPattern]::Escape($Query)+'*'
+  return ($Value -like $pattern)
 }
 function Load-VisibleCatalogIcons {
   if(-not $script:CatalogGrid -or -not $script:Form.Visible -or $tabs.SelectedTab -ne $installTab){return}
@@ -647,7 +652,7 @@ function Render-AppCatalog {
   $visible=@($script:Catalog | Where-Object {
     $categoryProperty=$_.PSObject.Properties['Category']
     ($script:CatalogCategory -eq 'All' -or ($categoryProperty -and $categoryProperty.Value -eq $script:CatalogCategory)) -and
-    (-not $query -or $_.Name.IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -ge 0 -or $_.Description.IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -ge 0 -or $_.Winget.IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -ge 0) -and
+    (-not $query -or (Test-CatalogSearchMatch -Value ([string]$_.Name) -Query $query) -or (Test-CatalogSearchMatch -Value ([string]$_.Description) -Query $query) -or (Test-CatalogSearchMatch -Value ([string]$_.Winget) -Query $query)) -and
     (-not $script:CatalogInstalledOnly -or $installedNames -contains $_.Name)
   })
   foreach($app in $visible) {
@@ -890,7 +895,7 @@ function Update-Dashboard {
 $refreshDashboard.Add_Click({if(Confirm-Action 'Refresh dashboard' 'Reads Windows version, CPU, graphics card, memory, installed app count, startup count, and free space. It does not change settings.') {Update-Dashboard;Set-Status 'Dashboard refreshed.'}})
 
 $installTab=New-Tab 'Install'
-$installTab.Controls.Add((New-Label 'Browse the current WinUtil app catalog. Select several cards, then review and confirm before package actions.' 18 10 1030 28 10))
+$installTab.Controls.Add((New-Label 'Browse the current WinUtil app catalog. Select cards for package actions. Publisher icons load as cards appear; initials are used if unavailable.' 18 10 1030 28 10))
 $script:CatalogPath=Join-Path $PSScriptRoot 'app-catalog.json'
 if(-not (Test-Path -LiteralPath $script:CatalogPath)){$script:CatalogPath=Join-Path $env:TEMP 'Tweak-ybx-app-catalog.json'}
 $script:Catalog=@()
