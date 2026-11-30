@@ -12,4 +12,5 @@ Thanks for considering a contribution to Tweak ybx.
 
 ## Changes
 
-Keep changes focused. Update both `README.md` and `README.ar.md` when user-visible behavior changes. Do not add third-party downloads that run automatically.
+Keep changes focused. Update `README.md` when user-visible behavior changes. Do not add third-party downloads that run automatically.
+
