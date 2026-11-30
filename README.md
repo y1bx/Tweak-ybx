@@ -62,9 +62,9 @@ The launcher starts Windows PowerShell with an execution-policy bypass scoped to
 
 ### Install
 
-Includes all **239 installable applications** in WinUtil's current `applications.json` catalog, organized by category with search and multi-selection. Cards show publisher icons from Google's favicon service when available and use a generated initials icon as a fallback. Hover over a card for its description and open-source label. Icons load on demand for cards in view and are cached locally; the app does not download app installers itself.
+Includes **239 installable applications**, organized by category with search and multi-selection. Cards show publisher icons from Google's favicon service when available and use a generated initials icon as a fallback. Hover over a card for its description and open-source label. Icons load on demand for cards in view and are cached locally; the app does not download app installers itself.
 
-Choose **WinGet** or **Chocolatey**, then install, upgrade, uninstall the selected catalog entries, or upgrade all packages known to the chosen manager. The app displays an explanation and asks before starting a separate PowerShell window where package manager output stays visible. **Update all** may update applications beyond this catalog. Some apps have no ID for one selected package manager and will be skipped. Edge and selected Windows runtime packages are protected from catalog uninstallation; the installed-app management tab also protects Edge and core Windows components. The catalog names, descriptions, categories, package IDs, and publisher links are based on [WinUtil's applications.json](https://github.com/ChrisTitusTech/winutil/blob/main/config/applications.json); application icons are loaded from the corresponding publisher sites.
+Choose **WinGet** or **Chocolatey**, then install, upgrade, uninstall the selected catalog entries, or upgrade all packages known to the chosen manager. The app displays an explanation and asks before starting a separate PowerShell window where package manager output stays visible. **Update all** may update applications beyond this catalog. Some apps have no ID for one selected package manager and will be skipped. Edge and selected Windows runtime packages are protected from catalog uninstallation; the installed-app management tab also protects Edge and core Windows components. The catalog includes app names, descriptions, categories, package-manager IDs, and publisher links; application icons load from publisher sites.
 
 ### Overview
 
@@ -157,12 +157,13 @@ The app reads local Windows information and does not send a diagnostic report. T
 
 ```text
 PC-Tweak-Assistant.ps1   Main Windows PowerShell 5.1 app
-app-catalog.json         WinUtil app catalog snapshot (239 packages)
+app-catalog.json         Application catalog (239 packages)
 Run-Tweak-ybx.bat        Launcher
 README.md                English user guide
 docs/images/             App screenshots
 PUBLISHING.md            GitHub publishing steps
 LICENSE                  MIT License
+THIRD-PARTY-NOTICES.md   Third-party license notices
 ```
 
 ## Requirements
