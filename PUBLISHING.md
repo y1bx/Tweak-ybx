@@ -1,6 +1,6 @@
 # Publishing to GitHub
 
-The repository folder is ready. The screenshots are stored in `docs/images/` and are referenced by both READMEs. The Startup screenshot has its local command paths hidden.
+The repository folder is ready. The screenshots are stored in `docs/images/` and referenced by `README.md`. The Startup screenshot has its local command paths hidden.
 
 ## Create the GitHub repository
 
@@ -26,3 +26,4 @@ Git may ask you to authenticate through its credential manager or browser. Never
 ## Create a release ZIP
 
 After pushing, open **Releases → Draft a new release**, choose a tag such as `v1.0.0`, attach the ZIP package from this project's parent `outputs` folder, and publish the release. A release makes the downloadable ZIP easy to find; the repository's **Code → Download ZIP** also works.
+
