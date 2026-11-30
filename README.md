@@ -39,32 +39,24 @@ The local command-path column is hidden in this screenshot for privacy.
 
 ## Quick start
 
-1. Download the ZIP from the repository's **Releases** page (or choose **Code → Download ZIP**).
+### One-command launch
+
+Open PowerShell and paste this single line. It downloads the latest public source ZIP, extracts it to your temporary folder, and starts the app without changing folders manually:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass -Force; try { $zip=Join-Path $env:TEMP 'Tweak-ybx-main.zip'; $dir=Join-Path $env:TEMP 'Tweak-ybx-launch'; Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/y1bx/Tweak-ybx/archive/refs/heads/main.zip' -OutFile $zip -ErrorAction Stop; Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force -ErrorAction Stop; & (Join-Path $dir 'Tweak-ybx-main\PC-Tweak-Assistant.ps1') } catch { Write-Error $_ }
+```
+
+This bypass applies to the current PowerShell process only. It does not change the computer's permanent execution policy and does not use `iex`. You can review the [PowerShell source](PC-Tweak-Assistant.ps1) before running it.
+
+### Run from the downloaded ZIP
+
+1. Choose **Code → Download ZIP**.
 2. Right-click the ZIP, choose **Extract All**, and open the extracted folder. Do not run the script from inside the ZIP preview.
 3. Double-click `Run-Tweak-ybx.bat`.
 4. Read the explanation before each action. Approve the Windows Administrator prompt only when you intend to apply a system-level action.
 
 The launcher starts Windows PowerShell with an execution-policy bypass scoped to that process. It does not change the computer's permanent PowerShell policy, download a remote script, or run `iex`.
-
-### Run directly from PowerShell
-
-PowerShell may open in `C:\Windows\System32`. In that folder, `./PC-Tweak-Assistant.ps1` cannot find the app. After extracting the GitHub ZIP into Downloads, change to the extracted project folder first:
-
-```powershell
-Set-Location "$env:USERPROFILE\Downloads\Tweak-ybx-main"
-```
-
-If you extracted it somewhere else, use that folder's path instead. Then enter each command separately:
-
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass -Force
-```
-
-```powershell
-& ".\PC-Tweak-Assistant.ps1"
-```
-
-The `.` in `.\PC-Tweak-Assistant.ps1` means "the current folder." You can skip PowerShell and double-click `Run-Tweak-ybx.bat` in the extracted folder instead.
 
 ## Features
 
@@ -153,7 +145,6 @@ The app reads local Windows information and does not send a diagnostic report. T
 PC-Tweak-Assistant.ps1   Main Windows PowerShell 5.1 app
 Run-Tweak-ybx.bat        Launcher
 README.md                English user guide
-README.ar.md             Arabic user guide
 docs/images/             App screenshots
 PUBLISHING.md            GitHub publishing steps
 LICENSE                  MIT License
