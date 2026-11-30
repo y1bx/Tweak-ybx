@@ -645,7 +645,8 @@ function Render-AppCatalog {
   $query=$script:CatalogSearch.Text.Trim();$installedNames=@()
   if($script:CatalogInstalledOnly){try{$installedNames=@(Get-InstalledApps | ForEach-Object {$_.Name})}catch{}}
   $visible=@($script:Catalog | Where-Object {
-    ($script:CatalogCategory -eq 'All' -or $_.Category -eq $script:CatalogCategory) -and
+    $categoryProperty=$_.PSObject.Properties['Category']
+    ($script:CatalogCategory -eq 'All' -or ($categoryProperty -and $categoryProperty.Value -eq $script:CatalogCategory)) -and
     (-not $query -or $_.Name.IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -ge 0 -or $_.Description.IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -ge 0 -or $_.Winget.IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -ge 0) -and
     (-not $script:CatalogInstalledOnly -or $installedNames -contains $_.Name)
   })
@@ -906,7 +907,9 @@ $categoryFlow=New-Object System.Windows.Forms.FlowLayoutPanel
 $categoryFlow.Location=New-Object System.Drawing.Point(20,79);$categoryFlow.Size=New-Object System.Drawing.Size(1050,43);$categoryFlow.WrapContents=$false;$categoryFlow.AutoScroll=$true;$categoryFlow.FlowDirection='LeftToRight'
 $installTab.Controls.Add($categoryFlow)
 $script:CatalogCategoryButtons=@{}
-foreach($category in (@('All')+@($script:Catalog | Select-Object -ExpandProperty Category -Unique | Sort-Object))) {
+$script:CatalogCategories=@('All')
+foreach($catalogEntry in $script:Catalog){$categoryProperty=$catalogEntry.PSObject.Properties['Category'];if($categoryProperty -and $categoryProperty.Value -and $script:CatalogCategories -notcontains [string]$categoryProperty.Value){$script:CatalogCategories+=([string]$categoryProperty.Value)}}
+foreach($category in @($script:CatalogCategories | Sort-Object -Unique)) {
   $catButton=New-Button $category 0 0 ([Math]::Max(74,[Math]::Min(132,($category.Length*7+24))))
   $catButton.Height=30;$catButton.Tag=$category
   $catButton.Add_Click({
