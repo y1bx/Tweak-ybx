@@ -659,7 +659,7 @@ function Render-AppCatalog {
     $tile=New-Button ($app.Name+$(if($app.Foss){'  ◇'}else{''})) 0 0 158
     $tile.Size=New-Object System.Drawing.Size(158,58);$tile.AutoEllipsis=$true;$tile.TextImageRelation=[System.Windows.Forms.TextImageRelation]::ImageBeforeText;$tile.ImageAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.TextAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.Padding=New-Object System.Windows.Forms.Padding(7,2,3,2);$tile.Tag=$app;$tile.Image=New-AppPlaceholder $app.Name
     if($script:CatalogSelected.ContainsKey($app.Key)){$tile.BackColor=[Drawing.Color]::FromArgb(44,91,150)}
-    $tooltip=[string]$app.Description;if($app.Foss){$tooltip+=' (Free and open source software.)'}
+  $tooltip=[string]$app.Description;if($tooltip.Length -gt 180){$tooltip=$tooltip.Substring(0,177)+'...'};if($app.Foss){$tooltip+=' (Free and open source software.)'}
     if($tooltip){$script:CatalogTips.SetToolTip($tile,$tooltip)}
     $tile.Add_Click({
       param($sender,$eventArgs)
@@ -672,7 +672,7 @@ function Render-AppCatalog {
   }
   $script:CatalogGrid.ResumeLayout()
   Load-VisibleCatalogIcons
-  if($script:CatalogResultsLabel){$script:CatalogResultsLabel.Text=('{0} applications shown | 239 in catalog' -f $visible.Count)}
+  if($script:CatalogResultsLabel){$script:CatalogResultsLabel.Text=('{0} applications shown | {1} in catalog' -f $visible.Count,$script:Catalog.Count)}
   Refresh-CatalogSelectionCount
 }
 function Get-CatalogPackageId($App,[string]$Manager) {
@@ -899,7 +899,25 @@ $installTab.Controls.Add((New-Label 'Browse the current WinUtil app catalog. Sel
 $script:CatalogPath=Join-Path $PSScriptRoot 'app-catalog.json'
 if(-not (Test-Path -LiteralPath $script:CatalogPath)){$script:CatalogPath=Join-Path $env:TEMP 'Tweak-ybx-app-catalog.json'}
 $script:Catalog=@()
-try{if(Test-Path -LiteralPath $script:CatalogPath){$script:Catalog=@(Get-Content -LiteralPath $script:CatalogPath -Raw | ConvertFrom-Json)}}catch{$script:Catalog=@()}
+try {
+  if(Test-Path -LiteralPath $script:CatalogPath) {
+    $catalogData=Get-Content -LiteralPath $script:CatalogPath -Raw | ConvertFrom-Json
+    $pendingCatalog=New-Object System.Collections.Queue
+    foreach($entry in @($catalogData)){$pendingCatalog.Enqueue($entry)}
+    $flatCatalog=New-Object System.Collections.ArrayList
+    while($pendingCatalog.Count -gt 0) {
+      $entry=$pendingCatalog.Dequeue()
+      if($entry -is [System.Array]) { foreach($nestedEntry in $entry){$pendingCatalog.Enqueue($nestedEntry)};continue }
+      if(-not $entry -or -not $entry.PSObject.Properties['Name']){continue}
+      $nameProperty=$entry.PSObject.Properties['Name'];$categoryProperty=$entry.PSObject.Properties['Category']
+      $catalogKey=[string]$entry.Key;if(-not $catalogKey){$catalogKey=[string]$nameProperty.Value}
+      $descriptionProperty=$entry.PSObject.Properties['Description'];$websiteProperty=$entry.PSObject.Properties['Website'];$wingetProperty=$entry.PSObject.Properties['Winget'];$chocoProperty=$entry.PSObject.Properties['Chocolatey'];$fossProperty=$entry.PSObject.Properties['Foss']
+      $normalized=[pscustomobject]@{Key=$catalogKey;Name=[string]$nameProperty.Value;Category=[string]$categoryProperty.Value;Description=[string]$descriptionProperty.Value;Website=[string]$websiteProperty.Value;Winget=[string]$wingetProperty.Value;Chocolatey=[string]$chocoProperty.Value;Foss=[bool]$fossProperty.Value}
+      [void]$flatCatalog.Add($normalized)
+    }
+    $script:Catalog=@($flatCatalog.ToArray())
+  }
+} catch {$script:Catalog=@()}
 if(-not $script:Catalog.Count){$installTab.Controls.Add((New-Label 'The app catalog is missing. Download the project ZIP or use the GitHub one-line launcher while online.' 20 46 1000 30 10))}
 $script:CatalogSelected=@{};$script:CatalogCategory='All';$script:CatalogInstalledOnly=$false;$script:RequestedIcons=@{}
 $script:CatalogSearch=New-Object System.Windows.Forms.TextBox
