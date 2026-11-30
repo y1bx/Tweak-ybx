@@ -78,6 +78,12 @@ The profiles only check options in the list. They do not change Windows until **
 
 High performance may use more power, increase heat, and reduce laptop battery life. Disabling background capture prevents Xbox Game Bar background recording. Disabling update peer sharing leaves Windows Update available but can increase internet use. End task may close an app without saving. Hiding the Widgets button changes the taskbar layout; it does not uninstall Widgets.
 
+The **Optional preferences** group is separate from the presets and starts unchecked. It includes dark mode, showing file extensions, showing hidden files, disabling mouse acceleration, centering Windows 11 taskbar icons, and enabling long paths for apps that support them. These changes are included in the saved registry backup and can be restored. Showing hidden files can expose items you should not edit; changing file extensions can make files stop opening as expected.
+
+The interface uses a dark navy palette with blue active tabs and rounded buttons. It is an original layout inspired by common Windows utility patterns.
+
+This tool does not automatically decrypt drives or disable BitLocker. Decryption can expose personal data and remove protection; manage it only through Windows after confirming that is what you intend.
+
 Before applying, the app saves the registry values it tracks and attempts to create a Windows restore point. If restore-point creation fails, it asks whether to continue. The saved settings restore applies to tracked tweaks and power mode; it does not restore removed apps or deleted files.
 
 ### Apps
@@ -159,4 +165,3 @@ LICENSE                  MIT License
 ## License
 
 Released under the MIT License. See [LICENSE](LICENSE).
-
