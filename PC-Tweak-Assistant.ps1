@@ -642,62 +642,86 @@ function Test-CatalogSearchMatch([string]$Value,[string]$Query) {
 }
 function Load-VisibleCatalogIcons {
   if(-not $script:CatalogGrid -or -not $script:Form.Visible -or $tabs.SelectedTab -ne $installTab){return}
-  $viewport=New-Object System.Drawing.Rectangle(0,0,$script:CatalogGrid.ClientSize.Width,$script:CatalogGrid.ClientSize.Height)
-  foreach($tile in $script:CatalogGrid.Controls){if($tile.Tag -and $tile.Bounds.IntersectsWith($viewport)){Request-AppIcon $tile.Tag $tile}}
+  $viewport=New-Object System.Drawing.Rectangle(0,0,$script:CatalogViewport.ClientSize.Width,$script:CatalogViewport.ClientSize.Height)
+  foreach($tile in $script:CatalogContent.Controls){if($tile.Tag -and $tile.Bounds.IntersectsWith($viewport)){Request-AppIcon $tile.Tag $tile}}
 }
 function Set-CatalogZoom([int]$Delta) {
   $newZoom=[Math]::Max(70,[Math]::Min(150,$script:CatalogZoom+$Delta))
   if($newZoom -eq $script:CatalogZoom){return}
-  $oldScrollX=0;$oldScrollY=0;if($script:CatalogGrid){$oldScrollX=[Math]::Max(0,-$script:CatalogGrid.AutoScrollPosition.X);$oldScrollY=[Math]::Max(0,-$script:CatalogGrid.AutoScrollPosition.Y)}
+  $oldScrollX=0;$oldScrollY=0;if($script:CatalogHScroll){$oldScrollX=$script:CatalogHScroll.Value};if($script:CatalogVScroll){$oldScrollY=$script:CatalogVScroll.Value}
   $script:CatalogZoom=$newZoom
   if($script:CatalogZoomLabel){$script:CatalogZoomLabel.Text=('{0}%' -f $newZoom)}
   Render-AppCatalog
-  if($script:CatalogGrid){$script:CatalogGrid.AutoScrollPosition=New-Object System.Drawing.Point($oldScrollX,$oldScrollY);Load-VisibleCatalogIcons}
+  Set-CatalogGridScroll $oldScrollX $oldScrollY
 }
 function Invoke-CatalogWheel($Sender,$EventArgs) {
   if(([System.Windows.Forms.Control]::ModifierKeys -band [System.Windows.Forms.Keys]::Control) -ne 0) {
     if($EventArgs.Delta -gt 0){Set-CatalogZoom 10}else{Set-CatalogZoom -10}
     return
   }
-  if(-not $script:CatalogGrid){return}
-  $current=[Math]::Max(0,-$script:CatalogGrid.AutoScrollPosition.Y)
-  $maximum=[Math]::Max(0,$script:CatalogGrid.VerticalScroll.Maximum-$script:CatalogGrid.VerticalScroll.LargeChange+1)
+  if(-not $script:CatalogVScroll){return}
+  if(([System.Windows.Forms.Control]::ModifierKeys -band [System.Windows.Forms.Keys]::Shift) -ne 0){Set-CatalogGridScroll ($script:CatalogHScroll.Value-[int]($EventArgs.Delta/120)*$script:CatalogHScroll.SmallChange) $script:CatalogVScroll.Value;return}
+  $current=$script:CatalogVScroll.Value
+  $maximum=$script:CatalogVScroll.Maximum-$script:CatalogVScroll.LargeChange+1
   $step=[Math]::Max(36,[int][Math]::Round(54*$script:CatalogZoom/100.0))
   $target=[Math]::Max(0,[Math]::Min($maximum,$current-[int]($EventArgs.Delta/120)*$step))
-  $script:CatalogGrid.AutoScrollPosition=New-Object System.Drawing.Point(0,$target)
+  Set-CatalogGridScroll $script:CatalogHScroll.Value $target
+}
+function Set-CatalogGridScroll([int]$X,[int]$Y) {
+  if(-not $script:CatalogHScroll -or -not $script:CatalogVScroll){return}
+  $maxX=[Math]::Max(0,$script:CatalogHScroll.Maximum-$script:CatalogHScroll.LargeChange+1)
+  $maxY=[Math]::Max(0,$script:CatalogVScroll.Maximum-$script:CatalogVScroll.LargeChange+1)
+  $script:CatalogHScroll.Value=[Math]::Max(0,[Math]::Min($maxX,$X))
+  $script:CatalogVScroll.Value=[Math]::Max(0,[Math]::Min($maxY,$Y))
+  Apply-CatalogGridScroll
   Load-VisibleCatalogIcons
 }
+function Apply-CatalogGridScroll {
+  if(-not $script:CatalogGrid -or -not $script:CatalogContent){return}
+  foreach($tile in $script:CatalogContent.Controls){
+    if(-not $tile.Tag){continue}
+    $position=$script:CatalogTilePositions[[string]$tile.Tag.Key]
+    if($position){$tile.Location=New-Object System.Drawing.Point(($position.X-$script:CatalogHScroll.Value),($position.Y-$script:CatalogVScroll.Value))}
+  }
+}
 function Set-CatalogGridLayout {
-  if(-not $script:CatalogGrid){return}
-  $scrollX=[Math]::Max(0,-$script:CatalogGrid.AutoScrollPosition.X);$scrollY=[Math]::Max(0,-$script:CatalogGrid.AutoScrollPosition.Y)
-  $script:CatalogGrid.AutoScrollPosition=New-Object System.Drawing.Point(0,0)
-  $availableWidth=[Math]::Max(120,$script:CatalogGrid.ClientSize.Width-[System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth-18)
+  if(-not $script:CatalogGrid -or -not $script:CatalogContent){return}
+  $scrollX=0;$scrollY=0;if($script:CatalogHScroll){$scrollX=$script:CatalogHScroll.Value};if($script:CatalogVScroll){$scrollY=$script:CatalogVScroll.Value}
+  $barWidth=[System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth;$barHeight=[System.Windows.Forms.SystemInformation]::HorizontalScrollBarHeight
+  $viewportWidth=[Math]::Max(120,$script:CatalogGrid.ClientSize.Width-$barWidth)
+  $viewportHeight=[Math]::Max(120,$script:CatalogGrid.ClientSize.Height-$barHeight)
+  $script:CatalogViewport.Location=New-Object System.Drawing.Point(0,0);$script:CatalogViewport.Size=New-Object System.Drawing.Size($viewportWidth,$viewportHeight)
+  $script:CatalogVScroll.Location=New-Object System.Drawing.Point($viewportWidth,0);$script:CatalogVScroll.Size=New-Object System.Drawing.Size($barWidth,$viewportHeight)
+  $script:CatalogHScroll.Location=New-Object System.Drawing.Point(0,$viewportHeight);$script:CatalogHScroll.Size=New-Object System.Drawing.Size($viewportWidth,$barHeight)
+  $script:CatalogVScroll.Anchor='Top,Bottom,Right';$script:CatalogHScroll.Anchor='Bottom,Left,Right'
+  $availableWidth=[Math]::Max(120,$viewportWidth-12)
   $scale=$script:CatalogZoom/100.0
   $tileHeight=[Math]::Max(34,[int][Math]::Round(48*$scale))
   $desiredWidth=[Math]::Max(96,[int][Math]::Round(160*$scale))
   $cellWidth=$desiredWidth+12;$visibleColumns=[Math]::Max(1,[int][Math]::Floor($availableWidth/[double]$cellWidth))
   $tileWidth=[Math]::Min($desiredWidth,[Math]::Max(80,[int][Math]::Floor($availableWidth/[double]$visibleColumns)-12))
   $cellWidth=$tileWidth+12;$columns=$visibleColumns+1;$rowHeight=$tileHeight+10;$tileIndex=0
-  $script:CatalogGrid.SuspendLayout()
-  foreach($tile in $script:CatalogGrid.Controls) {
+  $script:CatalogContent.SuspendLayout();$script:CatalogTilePositions=@{}
+  foreach($tile in $script:CatalogContent.Controls) {
     if(-not $tile.Tag){continue}
     $tile.Size=New-Object System.Drawing.Size($tileWidth,$tileHeight)
     $column=$tileIndex%$columns;$row=[int][Math]::Floor($tileIndex/[double]$columns)
-    $tile.Location=New-Object System.Drawing.Point((6+$column*$cellWidth),(6+$row*$rowHeight))
-    $tileIndex++
+    $position=New-Object System.Drawing.Point((6+$column*$cellWidth),(6+$row*$rowHeight))
+    $script:CatalogTilePositions[[string]$tile.Tag.Key]=$position;$tile.Location=$position;$tileIndex++
   }
   $rows=[Math]::Max(1,[int][Math]::Ceiling($tileIndex/[double]$columns))
   $contentWidth=6+$columns*$cellWidth;$contentHeight=6+$rows*$rowHeight
-  $script:CatalogGrid.AutoScrollMinSize=New-Object System.Drawing.Size($contentWidth,$contentHeight)
-  $script:CatalogGrid.ResumeLayout($true)
-  $maxX=[Math]::Max(0,$script:CatalogGrid.HorizontalScroll.Maximum-$script:CatalogGrid.HorizontalScroll.LargeChange+1)
-  $maxY=[Math]::Max(0,$script:CatalogGrid.VerticalScroll.Maximum-$script:CatalogGrid.VerticalScroll.LargeChange+1)
-  $script:CatalogGrid.AutoScrollPosition=New-Object System.Drawing.Point([Math]::Min($scrollX,$maxX),[Math]::Min($scrollY,$maxY))
+  $script:CatalogContent.Location=New-Object System.Drawing.Point(0,0);$script:CatalogContent.Size=New-Object System.Drawing.Size($contentWidth,$contentHeight)
+  $script:CatalogHScroll.Minimum=0;$script:CatalogHScroll.SmallChange=[Math]::Max(1,$cellWidth);$script:CatalogHScroll.LargeChange=[Math]::Max(1,$viewportWidth);$script:CatalogHScroll.Maximum=[Math]::Max(0,$contentWidth-1)
+  $script:CatalogVScroll.Minimum=0;$script:CatalogVScroll.SmallChange=[Math]::Max(1,$rowHeight);$script:CatalogVScroll.LargeChange=[Math]::Max(1,$viewportHeight);$script:CatalogVScroll.Maximum=[Math]::Max(0,$contentHeight-1)
+  $maxX=[Math]::Max(0,$script:CatalogHScroll.Maximum-$script:CatalogHScroll.LargeChange+1);$maxY=[Math]::Max(0,$script:CatalogVScroll.Maximum-$script:CatalogVScroll.LargeChange+1)
+  $script:CatalogHScroll.Enabled=($maxX -gt 0);$script:CatalogVScroll.Enabled=($maxY -gt 0)
+  $script:CatalogContent.ResumeLayout($true);Set-CatalogGridScroll $scrollX $scrollY
 }
 function Render-AppCatalog {
   if(-not $script:CatalogGrid -or -not $script:Catalog){return}
   $script:CatalogGrid.SuspendLayout()
-  foreach($control in @($script:CatalogGrid.Controls)){if($control.Image){$control.Image.Dispose()};$control.Dispose()}
+  foreach($control in @($script:CatalogContent.Controls)){if($control.Image){$control.Image.Dispose()};$control.Dispose()}
   $query=$script:CatalogSearch.Text.Trim();$installedNames=@()
   if($script:CatalogInstalledOnly){try{$installedNames=@(Get-InstalledApps | ForEach-Object {$_.Name})}catch{}}
   $visible=@($script:Catalog | Where-Object {
@@ -706,7 +730,7 @@ function Render-AppCatalog {
     (-not $query -or (Test-CatalogSearchMatch -Value ([string]$_.Name) -Query $query) -or (Test-CatalogSearchMatch -Value ([string]$_.Description) -Query $query) -or (Test-CatalogSearchMatch -Value ([string]$_.Winget) -Query $query)) -and
     (-not $script:CatalogInstalledOnly -or $installedNames -contains $_.Name)
   })
-  $script:CatalogGrid.AutoScrollPosition=New-Object System.Drawing.Point(0,0)
+  if($script:CatalogHScroll){$script:CatalogHScroll.Value=0};if($script:CatalogVScroll){$script:CatalogVScroll.Value=0}
   $scale=$script:CatalogZoom/100.0
   $tileHeight=[Math]::Max(34,[int][Math]::Round(48*$scale))
   $iconSize=[Math]::Max(16,[int][Math]::Round(24*$scale))
@@ -725,7 +749,7 @@ function Render-AppCatalog {
       else{$script:CatalogSelected[$selectedApp.Key]=$selectedApp;$sender.BackColor=[Drawing.Color]::FromArgb(44,91,150)}
       Refresh-CatalogSelectionCount
     })
-    [void]$script:CatalogGrid.Controls.Add($tile)
+    [void]$script:CatalogContent.Controls.Add($tile)
   }
   Set-CatalogGridLayout
   $script:CatalogGrid.ResumeLayout()
@@ -1061,9 +1085,24 @@ $installedCatalogButton=New-Button 'Show installed apps' 8 392 148
 $actionPanel.Controls.AddRange([System.Windows.Forms.Control[]]@($clearCatalogButton,$installedCatalogButton))
 $script:CatalogGrid=New-Object System.Windows.Forms.Panel
 $script:CatalogGrid.Location=New-Object System.Drawing.Point(195,132);$script:CatalogGrid.Size=New-Object System.Drawing.Size(875,430);$script:CatalogGrid.Anchor='Top,Bottom,Left,Right'
-$script:CatalogGrid.AutoScroll=$true;$script:CatalogGrid.BackColor=[Drawing.Color]::FromArgb(23,28,37)
+$script:CatalogGrid.AutoScroll=$false;$script:CatalogGrid.BackColor=[Drawing.Color]::FromArgb(23,28,37)
 $installTab.Controls.Add($script:CatalogGrid)
-$script:CatalogGrid.Add_Scroll({Load-VisibleCatalogIcons})
+$script:CatalogViewport=New-Object System.Windows.Forms.Panel
+$script:CatalogViewport.Location=New-Object System.Drawing.Point(0,0);$script:CatalogViewport.Size=$script:CatalogGrid.ClientSize;$script:CatalogViewport.Anchor='Top,Bottom,Left,Right';$script:CatalogViewport.BackColor=[Drawing.Color]::FromArgb(23,28,37)
+$script:CatalogGrid.Controls.Add($script:CatalogViewport)
+$script:CatalogContent=New-Object System.Windows.Forms.Panel
+$script:CatalogContent.Location=New-Object System.Drawing.Point(0,0);$script:CatalogContent.BackColor=[Drawing.Color]::FromArgb(23,28,37)
+$script:CatalogViewport.Controls.Add($script:CatalogContent)
+$script:CatalogHScroll=New-Object System.Windows.Forms.HScrollBar
+$script:CatalogHScroll.Visible=$true;$script:CatalogHScroll.BackColor=[Drawing.Color]::FromArgb(45,57,74);$script:CatalogGrid.Controls.Add($script:CatalogHScroll)
+$script:CatalogVScroll=New-Object System.Windows.Forms.VScrollBar
+$script:CatalogVScroll.Visible=$true;$script:CatalogVScroll.BackColor=[Drawing.Color]::FromArgb(45,57,74);$script:CatalogGrid.Controls.Add($script:CatalogVScroll)
+$script:CatalogHScroll.Add_ValueChanged({Apply-CatalogGridScroll;Load-VisibleCatalogIcons})
+$script:CatalogVScroll.Add_ValueChanged({Apply-CatalogGridScroll;Load-VisibleCatalogIcons})
+$script:CatalogHScroll.Add_MouseWheel({param($sender,$eventArgs)Invoke-CatalogWheel $sender $eventArgs})
+$script:CatalogVScroll.Add_MouseWheel({param($sender,$eventArgs)Invoke-CatalogWheel $sender $eventArgs})
+$script:CatalogViewport.Add_MouseWheel({param($sender,$eventArgs)Invoke-CatalogWheel $sender $eventArgs})
+$script:CatalogContent.Add_MouseWheel({param($sender,$eventArgs)Invoke-CatalogWheel $sender $eventArgs})
 $script:CatalogGrid.Add_MouseWheel({param($sender,$eventArgs)Invoke-CatalogWheel $sender $eventArgs})
 $script:CatalogGrid.Add_SizeChanged({Set-CatalogGridLayout;Load-VisibleCatalogIcons})
 $script:CatalogTips=New-Object System.Windows.Forms.ToolTip
