@@ -916,7 +916,7 @@ function Update-Dashboard {
 $refreshDashboard.Add_Click({if(Confirm-Action 'Refresh dashboard' 'Reads Windows version, CPU, graphics card, memory, installed app count, startup count, and free space. It does not change settings.') {Update-Dashboard;Set-Status 'Dashboard refreshed.'}})
 
 $installTab=New-Tab 'Install'
-$installTab.Controls.Add((New-Label 'Browse the current WinUtil app catalog. Select cards for package actions. Publisher icons load as cards appear; initials are used if unavailable.' 18 10 1030 28 10))
+$installTab.Controls.Add((New-Label 'Browse the app catalog. Select cards for package actions. Publisher icons load as cards appear; initials are used if unavailable.' 18 10 1030 28 10))
 $script:CatalogPath=Join-Path $PSScriptRoot 'app-catalog.json'
 if(-not (Test-Path -LiteralPath $script:CatalogPath)){$script:CatalogPath=Join-Path $env:TEMP 'Tweak-ybx-app-catalog.json'}
 $script:Catalog=@()
