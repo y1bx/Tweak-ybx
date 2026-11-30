@@ -62,7 +62,7 @@ The launcher starts Windows PowerShell with an execution-policy bypass scoped to
 
 ### Install
 
-Includes all **239 installable applications** in WinUtil's current `applications.json` catalog, organized by category with search and multi-selection. Cards show publisher-site icons when available and use a generated initials icon as a fallback. Hover over a card for its description and open-source label. Icons are downloaded from each publisher's own `/favicon.ico` endpoint on demand and cached locally; the app does not download app installers itself.
+Includes all **239 installable applications** in WinUtil's current `applications.json` catalog, organized by category with search and multi-selection. Cards show publisher icons from Google's favicon service when available and use a generated initials icon as a fallback. Hover over a card for its description and open-source label. Icons load on demand for cards in view and are cached locally; the app does not download app installers itself.
 
 Choose **WinGet** or **Chocolatey**, then install, upgrade, uninstall the selected catalog entries, or upgrade all packages known to the chosen manager. The app displays an explanation and asks before starting a separate PowerShell window where package manager output stays visible. **Update all** may update applications beyond this catalog. Some apps have no ID for one selected package manager and will be skipped. Edge and selected Windows runtime packages are protected from catalog uninstallation; the installed-app management tab also protects Edge and core Windows components. The catalog names, descriptions, categories, package IDs, and publisher links are based on [WinUtil's applications.json](https://github.com/ChrisTitusTech/winutil/blob/main/config/applications.json); application icons are loaded from the corresponding publisher sites.
 
@@ -151,7 +151,7 @@ On **Overview**, click **Refresh dashboard**. Some virtual adapters or remote se
 
 ## Privacy
 
-The app reads local Windows information and does not send a diagnostic report. To show app pictures, the Install tab requests only each selected publisher site's public `/favicon.ico` file for visible cards and caches it in `%LOCALAPPDATA%\Tweak-ybx\AppIcons`; that request reaches the publisher's website. Package installation, update, and removal are performed by your selected WinGet or Chocolatey package manager in a separate PowerShell window. The Tools tab opens the publisher websites only after confirmation. Settings backups are saved locally in `%LOCALAPPDATA%\Tweak-ybx`.
+The app reads local Windows information and does not send a diagnostic report. To show app pictures, the Install tab requests a public favicon from Google's favicon service using the publisher's hostname for cards in view; this shares the hostname with Google. Icons are cached in `%LOCALAPPDATA%\Tweak-ybx\AppIcons`, and generated initials appear if the icon service is unavailable. Package installation, update, and removal are performed by your selected WinGet or Chocolatey package manager in a separate PowerShell window. The Tools tab opens the publisher websites only after confirmation. Settings backups are saved locally in `%LOCALAPPDATA%\Tweak-ybx`.
 
 ## Project files
 
