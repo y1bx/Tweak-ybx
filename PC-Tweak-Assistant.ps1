@@ -648,11 +648,11 @@ function Load-VisibleCatalogIcons {
 function Set-CatalogZoom([int]$Delta) {
   $newZoom=[Math]::Max(70,[Math]::Min(150,$script:CatalogZoom+$Delta))
   if($newZoom -eq $script:CatalogZoom){return}
-  $oldScroll=0;if($script:CatalogGrid){$oldScroll=[Math]::Max(0,-$script:CatalogGrid.AutoScrollPosition.Y)}
+  $oldScrollX=0;$oldScrollY=0;if($script:CatalogGrid){$oldScrollX=[Math]::Max(0,-$script:CatalogGrid.AutoScrollPosition.X);$oldScrollY=[Math]::Max(0,-$script:CatalogGrid.AutoScrollPosition.Y)}
   $script:CatalogZoom=$newZoom
   if($script:CatalogZoomLabel){$script:CatalogZoomLabel.Text=('{0}%' -f $newZoom)}
   Render-AppCatalog
-  if($script:CatalogGrid){$script:CatalogGrid.AutoScrollPosition=New-Object System.Drawing.Point(0,$oldScroll);Load-VisibleCatalogIcons}
+  if($script:CatalogGrid){$script:CatalogGrid.AutoScrollPosition=New-Object System.Drawing.Point($oldScrollX,$oldScrollY);Load-VisibleCatalogIcons}
 }
 function Invoke-CatalogWheel($Sender,$EventArgs) {
   if(([System.Windows.Forms.Control]::ModifierKeys -band [System.Windows.Forms.Keys]::Control) -ne 0) {
@@ -669,17 +669,30 @@ function Invoke-CatalogWheel($Sender,$EventArgs) {
 }
 function Set-CatalogGridLayout {
   if(-not $script:CatalogGrid){return}
-  $availableWidth=[Math]::Max(120,$script:CatalogGrid.ClientSize.Width-20)
+  $scrollX=[Math]::Max(0,-$script:CatalogGrid.AutoScrollPosition.X);$scrollY=[Math]::Max(0,-$script:CatalogGrid.AutoScrollPosition.Y)
+  $script:CatalogGrid.AutoScrollPosition=New-Object System.Drawing.Point(0,0)
+  $availableWidth=[Math]::Max(120,$script:CatalogGrid.ClientSize.Width-[System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth-18)
   $scale=$script:CatalogZoom/100.0
   $tileHeight=[Math]::Max(34,[int][Math]::Round(48*$scale))
-  $tileWidth=[Math]::Min([int][Math]::Round(160*$scale),[Math]::Max(110,$availableWidth-8))
+  $desiredWidth=[Math]::Max(96,[int][Math]::Round(160*$scale))
+  $cellWidth=$desiredWidth+12;$visibleColumns=[Math]::Max(1,[int][Math]::Floor($availableWidth/[double]$cellWidth))
+  $tileWidth=[Math]::Min($desiredWidth,[Math]::Max(80,[int][Math]::Floor($availableWidth/[double]$visibleColumns)-12))
+  $cellWidth=$tileWidth+12;$columns=$visibleColumns+1;$rowHeight=$tileHeight+10;$tileIndex=0
   $script:CatalogGrid.SuspendLayout()
   foreach($tile in $script:CatalogGrid.Controls) {
     if(-not $tile.Tag){continue}
     $tile.Size=New-Object System.Drawing.Size($tileWidth,$tileHeight)
-    $tile.Margin=New-Object System.Windows.Forms.Padding(4,4,4,4)
+    $column=$tileIndex%$columns;$row=[int][Math]::Floor($tileIndex/[double]$columns)
+    $tile.Location=New-Object System.Drawing.Point((6+$column*$cellWidth),(6+$row*$rowHeight))
+    $tileIndex++
   }
+  $rows=[Math]::Max(1,[int][Math]::Ceiling($tileIndex/[double]$columns))
+  $contentWidth=6+$columns*$cellWidth;$contentHeight=6+$rows*$rowHeight
+  $script:CatalogGrid.AutoScrollMinSize=New-Object System.Drawing.Size($contentWidth,$contentHeight)
   $script:CatalogGrid.ResumeLayout($true)
+  $maxX=[Math]::Max(0,$script:CatalogGrid.HorizontalScroll.Maximum-$script:CatalogGrid.HorizontalScroll.LargeChange+1)
+  $maxY=[Math]::Max(0,$script:CatalogGrid.VerticalScroll.Maximum-$script:CatalogGrid.VerticalScroll.LargeChange+1)
+  $script:CatalogGrid.AutoScrollPosition=New-Object System.Drawing.Point([Math]::Min($scrollX,$maxX),[Math]::Min($scrollY,$maxY))
 }
 function Render-AppCatalog {
   if(-not $script:CatalogGrid -or -not $script:Catalog){return}
@@ -834,8 +847,11 @@ function Uninstall-SelectedApps {
 $script:Form=New-Object System.Windows.Forms.Form
 $script:Form.Text='Tweak ybx'
 $script:Form.StartPosition='CenterScreen'
-$script:Form.Size=New-Object System.Drawing.Size(1180,820)
-$script:Form.MinimumSize=New-Object System.Drawing.Size(1000,700)
+$workingArea=[System.Windows.Forms.Screen]::FromPoint([System.Windows.Forms.Cursor]::Position).WorkingArea
+$initialWidth=[Math]::Min(1500,[Math]::Max(820,($workingArea.Width-24)))
+$initialHeight=[Math]::Min(1000,[Math]::Max(620,($workingArea.Height-24)))
+$script:Form.Size=New-Object System.Drawing.Size($initialWidth,$initialHeight)
+$script:Form.MinimumSize=New-Object System.Drawing.Size([Math]::Min(1000,$initialWidth),[Math]::Min(700,$initialHeight))
 $script:Form.BackColor=[System.Drawing.Color]::FromArgb(22,26,34)
 $script:Form.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
 $script:Form.Font=New-Object System.Drawing.Font('Segoe UI',9)
@@ -1000,10 +1016,10 @@ function Set-CatalogZoomControlLayout {
 $script:CatalogZoomOutButton.Add_Click({Set-CatalogZoom -10})
 $script:CatalogZoomInButton.Add_Click({Set-CatalogZoom 10})
 $categoryFlow=New-Object System.Windows.Forms.FlowLayoutPanel
-$categoryFlow.Location=New-Object System.Drawing.Point(20,79);$categoryFlow.Size=New-Object System.Drawing.Size(1050,43);$categoryFlow.Anchor='Top,Left';$categoryFlow.WrapContents=$false;$categoryFlow.AutoScroll=$false;$categoryFlow.FlowDirection='LeftToRight'
+$categoryFlow.Location=New-Object System.Drawing.Point(20,79);$categoryFlow.Size=New-Object System.Drawing.Size(1050,53);$categoryFlow.Anchor='Top,Left';$categoryFlow.WrapContents=$false;$categoryFlow.AutoScroll=$true;$categoryFlow.FlowDirection='LeftToRight'
 $installTab.Controls.Add($categoryFlow)
 function Set-CatalogCategoryLayout {
-  if($categoryFlow){$categoryFlow.Width=[Math]::Max(860,[Math]::Min(1050,$installTab.ClientSize.Width-40))}
+  if($categoryFlow){$categoryFlow.Width=[Math]::Max(240,[Math]::Min(1050,$installTab.ClientSize.Width-40))}
 }
 $installTab.Add_SizeChanged({Set-CatalogZoomControlLayout;Set-CatalogCategoryLayout})
 $script:Form.Add_Shown({Set-CatalogZoomControlLayout;Set-CatalogCategoryLayout})
@@ -1043,9 +1059,9 @@ $actionPanel.Controls.Add($script:CatalogSelectionLabel)
 $clearCatalogButton=New-Button 'Clear selection' 8 349 148
 $installedCatalogButton=New-Button 'Show installed apps' 8 392 148
 $actionPanel.Controls.AddRange([System.Windows.Forms.Control[]]@($clearCatalogButton,$installedCatalogButton))
-$script:CatalogGrid=New-Object System.Windows.Forms.FlowLayoutPanel
+$script:CatalogGrid=New-Object System.Windows.Forms.Panel
 $script:CatalogGrid.Location=New-Object System.Drawing.Point(195,132);$script:CatalogGrid.Size=New-Object System.Drawing.Size(875,430);$script:CatalogGrid.Anchor='Top,Bottom,Left,Right'
-$script:CatalogGrid.AutoScroll=$true;$script:CatalogGrid.WrapContents=$true;$script:CatalogGrid.FlowDirection=[System.Windows.Forms.FlowDirection]::LeftToRight;$script:CatalogGrid.Padding=New-Object System.Windows.Forms.Padding(4);$script:CatalogGrid.BackColor=[Drawing.Color]::FromArgb(23,28,37)
+$script:CatalogGrid.AutoScroll=$true;$script:CatalogGrid.BackColor=[Drawing.Color]::FromArgb(23,28,37)
 $installTab.Controls.Add($script:CatalogGrid)
 $script:CatalogGrid.Add_Scroll({Load-VisibleCatalogIcons})
 $script:CatalogGrid.Add_MouseWheel({param($sender,$eventArgs)Invoke-CatalogWheel $sender $eventArgs})
