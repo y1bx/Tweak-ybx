@@ -655,14 +655,10 @@ function Render-AppCatalog {
     (-not $query -or (Test-CatalogSearchMatch -Value ([string]$_.Name) -Query $query) -or (Test-CatalogSearchMatch -Value ([string]$_.Description) -Query $query) -or (Test-CatalogSearchMatch -Value ([string]$_.Winget) -Query $query)) -and
     (-not $script:CatalogInstalledOnly -or $installedNames -contains $_.Name)
   })
-  $catalogHeight=[Math]::Max(430,([Math]::Ceiling($visible.Count/8.0)*54)+8)
   $script:CatalogGrid.AutoScrollPosition=New-Object System.Drawing.Point(0,0)
-  $script:CatalogGrid.AutoScrollMinSize=New-Object System.Drawing.Size(1184,$catalogHeight)
-  $tileIndex=0
   foreach($app in $visible) {
     $tile=New-Button $app.Name 0 0 136
-    $tile.Size=New-Object System.Drawing.Size(136,48);$tile.AutoEllipsis=$true;$tile.TextImageRelation=[System.Windows.Forms.TextImageRelation]::ImageBeforeText;$tile.ImageAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.TextAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.Padding=New-Object System.Windows.Forms.Padding(6,2,3,2);$tile.Tag=$app;$tile.Image=New-AppPlaceholder $app.Name
-    $tile.Location=New-Object System.Drawing.Point((($tileIndex%8)*148),([Math]::Floor($tileIndex/8)*54));$tileIndex++
+    $tile.Size=New-Object System.Drawing.Size(136,48);$tile.Margin=New-Object System.Windows.Forms.Padding(4,3,4,3);$tile.AutoEllipsis=$true;$tile.TextImageRelation=[System.Windows.Forms.TextImageRelation]::ImageBeforeText;$tile.ImageAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.TextAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.Padding=New-Object System.Windows.Forms.Padding(6,2,3,2);$tile.Tag=$app;$tile.Image=New-AppPlaceholder $app.Name
     if($script:CatalogSelected.ContainsKey($app.Key)){$tile.BackColor=[Drawing.Color]::FromArgb(44,91,150)}
   $tooltip=[string]$app.Description;if($tooltip.Length -gt 180){$tooltip=$tooltip.Substring(0,177)+'...'};if($app.Foss){$tooltip+=' (Free and open source software.)'}
     if($tooltip){$script:CatalogTips.SetToolTip($tile,$tooltip)}
@@ -968,9 +964,9 @@ $actionPanel.Controls.Add($script:CatalogSelectionLabel)
 $clearCatalogButton=New-Button 'Clear selection' 8 349 148
 $installedCatalogButton=New-Button 'Show installed apps' 8 392 148
 $actionPanel.Controls.AddRange([System.Windows.Forms.Control[]]@($clearCatalogButton,$installedCatalogButton))
-$script:CatalogGrid=New-Object System.Windows.Forms.Panel
+$script:CatalogGrid=New-Object System.Windows.Forms.FlowLayoutPanel
 $script:CatalogGrid.Location=New-Object System.Drawing.Point(195,132);$script:CatalogGrid.Size=New-Object System.Drawing.Size(875,430);$script:CatalogGrid.Anchor='Top,Bottom,Left,Right'
-$script:CatalogGrid.AutoScroll=$true;$script:CatalogGrid.BackColor=[Drawing.Color]::FromArgb(23,28,37);$script:CatalogGrid.AutoScrollMinSize=New-Object System.Drawing.Size(1184,0)
+$script:CatalogGrid.AutoScroll=$true;$script:CatalogGrid.WrapContents=$true;$script:CatalogGrid.FlowDirection='LeftToRight';$script:CatalogGrid.Padding=New-Object System.Windows.Forms.Padding(2);$script:CatalogGrid.BackColor=[Drawing.Color]::FromArgb(23,28,37)
 $installTab.Controls.Add($script:CatalogGrid)
 $script:CatalogGrid.Add_Scroll({Load-VisibleCatalogIcons})
 $script:CatalogGrid.Add_SizeChanged({Load-VisibleCatalogIcons})
