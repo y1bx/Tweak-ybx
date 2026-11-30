@@ -48,14 +48,23 @@ The launcher starts Windows PowerShell with an execution-policy bypass scoped to
 
 ### Run directly from PowerShell
 
-Open PowerShell in the extracted folder and run:
+PowerShell may open in `C:\Windows\System32`. In that folder, `./PC-Tweak-Assistant.ps1` cannot find the app. After extracting the GitHub ZIP into Downloads, change to the extracted project folder first:
+
+```powershell
+Set-Location "$env:USERPROFILE\Downloads\Tweak-ybx-main"
+```
+
+If you extracted it somewhere else, use that folder's path instead. Then enter each command separately:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass -Force
+```
+
+```powershell
 & ".\PC-Tweak-Assistant.ps1"
 ```
 
-`.\PC-Tweak-Assistant.ps1` must resolve to the script in your current folder. If PowerShell says the script cannot be found, use `cd` to change to the extracted folder first, or double-click the BAT launcher.
+The `.` in `.\PC-Tweak-Assistant.ps1` means "the current folder." You can skip PowerShell and double-click `Run-Tweak-ybx.bat` in the extracted folder instead.
 
 ## Features
 
