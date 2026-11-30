@@ -1,0 +1,162 @@
+# Tweak ybx
+
+An English-language PowerShell desktop assistant for reviewing Windows settings, managing startup entries and apps, cleaning selected temporary caches, and inspecting older NVIDIA display-driver packages.
+
+> **Before you start:** Read each confirmation carefully. This app can make system changes when you approve them. A restore point cannot recover uninstalled apps or deleted files. No tweak guarantees a measurable speed increase.
+
+## Screenshots
+
+These are screenshots supplied by the project owner from Tweak ybx.
+
+### Overview
+![Tweak ybx Overview](docs/images/overview.png)
+
+### Tweaks
+![Tweak ybx Tweaks](docs/images/tweaks.png)
+
+### Apps
+![Tweak ybx Apps](docs/images/apps.png)
+
+### Startup
+![Tweak ybx Startup](docs/images/startup.png)
+
+The local command-path column is hidden in this screenshot for privacy.
+
+### System
+![Tweak ybx System](docs/images/system.png)
+
+### Optional tools
+![Tweak ybx Tools](docs/images/tools.png)
+
+### NVIDIA driver review
+![Tweak ybx GPU Drivers](docs/images/gpu-drivers.png)
+
+### Maintenance
+![Tweak ybx Maintenance](docs/images/maintenance.png)
+
+### Recovery
+![Tweak ybx Recovery](docs/images/recovery.png)
+
+## Quick start
+
+1. Download the ZIP from the repository's **Releases** page (or choose **Code → Download ZIP**).
+2. Right-click the ZIP, choose **Extract All**, and open the extracted folder. Do not run the script from inside the ZIP preview.
+3. Double-click `Run-Tweak-ybx.bat`.
+4. Read the explanation before each action. Approve the Windows Administrator prompt only when you intend to apply a system-level action.
+
+The launcher starts Windows PowerShell with an execution-policy bypass scoped to that process. It does not change the computer's permanent PowerShell policy, download a remote script, or run `iex`.
+
+### Run directly from PowerShell
+
+Open PowerShell in the extracted folder and run:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass -Force
+& ".\PC-Tweak-Assistant.ps1"
+```
+
+`.\PC-Tweak-Assistant.ps1` must resolve to the script in your current folder. If PowerShell says the script cannot be found, use `cd` to change to the extracted folder first, or double-click the BAT launcher.
+
+## Features
+
+### Overview
+
+Shows Windows edition/version, processor, graphics adapter, memory, free space on the Windows drive, detected installed-app count, and enabled current-user startup count. **Refresh dashboard** rereads the information.
+
+### Tweaks
+
+The profiles only check options in the list. They do not change Windows until **Apply selected tweaks** is clicked and confirmed.
+
+| Profile | Included options |
+| --- | --- |
+| Light | Disable transparency |
+| Minimal | Same one option as Light |
+| Medium | Light plus disable window animations, turn off Windows tips/suggestions, and turn off background Game Bar capture |
+| Standard | Disable transparency and animations, turn off tips/suggestions and suggested consumer apps, and add **End task** to supported Windows 11 taskbar menus |
+| High | Medium plus reduce visual effects, enable Game Mode, hide the Widgets taskbar button, choose Windows High performance power mode, turn off suggested consumer apps and update peer sharing, and add **End task** to supported Windows 11 taskbar menus |
+
+High performance may use more power, increase heat, and reduce laptop battery life. Disabling background capture prevents Xbox Game Bar background recording. Disabling update peer sharing leaves Windows Update available but can increase internet use. End task may close an app without saving. Hiding the Widgets button changes the taskbar layout; it does not uninstall Widgets.
+
+Before applying, the app saves the registry values it tracks and attempts to create a Windows restore point. If restore-point creation fails, it asks whether to continue. The saved settings restore applies to tracked tweaks and power mode; it does not restore removed apps or deleted files.
+
+### Apps
+
+Searches detected desktop and Microsoft Store apps. You can select removable entries and uninstall them in a batch. Desktop apps use their registered uninstallers; Store apps are removed from the current user. The app count and free space are displayed for comparison. Microsoft Edge and selected core Windows components are protected from bulk removal.
+
+Uninstalling can remove app data and cannot be reversed by System Restore. Some uninstallers show an additional confirmation.
+
+### Startup
+
+Lists current-user `Run` registry entries and Startup-folder shortcuts. Selected entries can be disabled and restored from the app's saved backup. This list does not claim to include every Windows service or scheduled task.
+
+### System
+
+Confirmed shortcuts open Windows Startup apps, Windows Update, Power, Display, Default apps, and **Adjust the appearance and performance of Windows**. Opening these pages does not apply settings by itself.
+
+### Tools
+
+Offers optional links to publisher download pages. Tweak ybx does not download or install the tools.
+
+- [Bulk Crap Uninstaller](https://www.bcuninstaller.com/) helps find and remove installed programs in batches and can look for leftovers. Carefully review any leftover files before deleting them.
+- [WizTree](https://www.diskanalyzer.com/download) visualizes disk usage to help find large files and folders. Do not delete unfamiliar Windows or application files simply because they are large.
+
+### GPU Drivers
+
+Scans older third-party **NVIDIA display-driver packages**. The list shows the published INF, provider, version, and reported INF path. The currently bound display INF and newest version per provider are excluded from candidates. Select the exact packages to review; the app shows them again before removal and attempts a restore point first. If Windows cannot make a restore point, it asks before proceeding.
+
+Removal uses Windows PnPUtil without its force option, so Windows can refuse a package that is still in use. Removing old packages may free storage and removes some rollback options; it does not guarantee faster performance. Review paths and keep a current NVIDIA installer available. **Never delete files directly from DriverStore.**
+
+### Maintenance
+
+- **Clean temporary files** removes contents of the current user's `%TEMP%` and the Windows Temp folder. Files in use are skipped. This cannot be undone.
+- **Open Windows Disk Cleanup** opens the Windows utility so you can review its categories before choosing what to remove.
+- **Clear DirectX shader cache** removes the current user's cache. Windows and games rebuild it; the first game launch afterward may stutter briefly.
+
+### Recovery
+
+Attempts to create a Windows restore point or restores the saved tweak registry values and power mode. System Protection must be available for a restore point. Restore points are not file backups.
+
+## Troubleshooting
+
+### The PowerShell command says the script cannot be found
+
+Extract the ZIP first. Open PowerShell in that extracted folder, then run the two direct-launch commands above. The BAT launcher is simpler and uses the script beside itself.
+
+### Windows asks for Administrator approval
+
+Some changes need administrator rights. Approve only when you chose that specific action and agree with its explanation. Canceling the prompt leaves that action unapplied.
+
+### NVIDIA driver list is empty
+
+Open **GPU Drivers** and click **Scan older drivers**. The inventory can require Administrator privileges. An empty result means the scan found no packages matching its older, unused NVIDIA criteria; it does not mean the GPU has no driver.
+
+### The app doesn't show a graphics name
+
+On **Overview**, click **Refresh dashboard**. Some virtual adapters or remote sessions may not report the physical GPU name.
+
+## Privacy
+
+The app reads local Windows information and does not send a diagnostic report. The Tools tab opens the publisher websites only after confirmation. Settings backups are saved locally in `%LOCALAPPDATA%\Tweak-ybx`.
+
+## Project files
+
+```text
+PC-Tweak-Assistant.ps1   Main Windows PowerShell 5.1 app
+Run-Tweak-ybx.bat        Launcher
+README.md                English user guide
+README.ar.md             Arabic user guide
+docs/images/             App screenshots
+PUBLISHING.md            GitHub publishing steps
+LICENSE                  MIT License
+```
+
+## Requirements
+
+- Windows 10 or Windows 11
+- Windows PowerShell 5.1
+- Administrator approval for system-wide changes, restore points, and NVIDIA driver removal
+
+## License
+
+Released under the MIT License. See [LICENSE](LICENSE).
+
