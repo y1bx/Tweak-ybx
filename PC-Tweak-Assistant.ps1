@@ -643,6 +643,24 @@ function Load-VisibleCatalogIcons {
   $viewport=New-Object System.Drawing.Rectangle(0,0,$script:CatalogGrid.ClientSize.Width,$script:CatalogGrid.ClientSize.Height)
   foreach($tile in $script:CatalogGrid.Controls){if($tile.Bounds.IntersectsWith($viewport)){Request-AppIcon $tile.Tag $tile}}
 }
+function Set-CatalogGridLayout {
+  if(-not $script:CatalogGrid){return}
+  $availableWidth=[Math]::Max(120,$script:CatalogGrid.ClientSize.Width-22)
+  $columns=[Math]::Max(1,[int][Math]::Floor($availableWidth/144))
+  $cellWidth=[int][Math]::Floor($availableWidth/$columns)
+  $tileWidth=[Math]::Max(110,[Math]::Min(160,$cellWidth-8))
+  $left=[int][Math]::Floor(($cellWidth-$tileWidth)/2)
+  $tileIndex=0
+  foreach($tile in $script:CatalogGrid.Controls) {
+    $tile.Width=$tileWidth
+    $tileY=[int][Math]::Floor($tileIndex/[double]$columns)*54
+    $tileX=$left+($tileIndex%$columns)*$cellWidth
+    $tile.Location=New-Object System.Drawing.Point($tileX,$tileY)
+    $tileIndex++
+  }
+  $rows=[Math]::Ceiling($tileIndex/[double]$columns)
+  $script:CatalogGrid.AutoScrollMinSize=New-Object System.Drawing.Size(0,[Math]::Max(0,($rows*54)+6))
+}
 function Render-AppCatalog {
   if(-not $script:CatalogGrid -or -not $script:Catalog){return}
   $script:CatalogGrid.SuspendLayout()
@@ -658,7 +676,8 @@ function Render-AppCatalog {
   $script:CatalogGrid.AutoScrollPosition=New-Object System.Drawing.Point(0,0)
   foreach($app in $visible) {
     $tile=New-Button $app.Name 0 0 136
-    $tile.Size=New-Object System.Drawing.Size(136,48);$tile.Margin=New-Object System.Windows.Forms.Padding(4,3,4,3);$tile.AutoEllipsis=$true;$tile.TextImageRelation=[System.Windows.Forms.TextImageRelation]::ImageBeforeText;$tile.ImageAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.TextAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.Padding=New-Object System.Windows.Forms.Padding(6,2,3,2);$tile.Tag=$app;$tile.Image=New-AppPlaceholder $app.Name
+    $tile.Size=New-Object System.Drawing.Size(136,48);$tile.AutoEllipsis=$true;$tile.TextImageRelation=[System.Windows.Forms.TextImageRelation]::ImageBeforeText;$tile.ImageAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.TextAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.Padding=New-Object System.Windows.Forms.Padding(6,2,3,2);$tile.Tag=$app;$tile.Image=New-AppPlaceholder $app.Name
+    $tile.Add_MouseWheel({param($sender,$eventArgs)$grid=$script:CatalogGrid;$scrollY=-$grid.AutoScrollPosition.Y;$maximum=[Math]::Max(0,$grid.VerticalScroll.Maximum-$grid.VerticalScroll.LargeChange+1);$target=[Math]::Max(0,[Math]::Min($maximum,$scrollY-[int]($eventArgs.Delta/120)*54));$grid.AutoScrollPosition=New-Object System.Drawing.Point(0,$target)})
     if($script:CatalogSelected.ContainsKey($app.Key)){$tile.BackColor=[Drawing.Color]::FromArgb(44,91,150)}
   $tooltip=[string]$app.Description;if($tooltip.Length -gt 180){$tooltip=$tooltip.Substring(0,177)+'...'};if($app.Foss){$tooltip+=' (Free and open source software.)'}
     if($tooltip){$script:CatalogTips.SetToolTip($tile,$tooltip)}
@@ -671,6 +690,7 @@ function Render-AppCatalog {
     })
     [void]$script:CatalogGrid.Controls.Add($tile)
   }
+  Set-CatalogGridLayout
   $script:CatalogGrid.ResumeLayout()
   Load-VisibleCatalogIcons
   if($script:CatalogResultsLabel){$script:CatalogResultsLabel.Text=('{0} applications shown | {1} in catalog' -f $visible.Count,$script:Catalog.Count)}
@@ -964,12 +984,13 @@ $actionPanel.Controls.Add($script:CatalogSelectionLabel)
 $clearCatalogButton=New-Button 'Clear selection' 8 349 148
 $installedCatalogButton=New-Button 'Show installed apps' 8 392 148
 $actionPanel.Controls.AddRange([System.Windows.Forms.Control[]]@($clearCatalogButton,$installedCatalogButton))
-$script:CatalogGrid=New-Object System.Windows.Forms.FlowLayoutPanel
+$script:CatalogGrid=New-Object System.Windows.Forms.Panel
 $script:CatalogGrid.Location=New-Object System.Drawing.Point(195,132);$script:CatalogGrid.Size=New-Object System.Drawing.Size(875,430);$script:CatalogGrid.Anchor='Top,Bottom,Left,Right'
-$script:CatalogGrid.AutoScroll=$true;$script:CatalogGrid.WrapContents=$true;$script:CatalogGrid.FlowDirection='LeftToRight';$script:CatalogGrid.Padding=New-Object System.Windows.Forms.Padding(2);$script:CatalogGrid.BackColor=[Drawing.Color]::FromArgb(23,28,37)
+$script:CatalogGrid.AutoScroll=$true;$script:CatalogGrid.BackColor=[Drawing.Color]::FromArgb(23,28,37)
 $installTab.Controls.Add($script:CatalogGrid)
 $script:CatalogGrid.Add_Scroll({Load-VisibleCatalogIcons})
-$script:CatalogGrid.Add_SizeChanged({Load-VisibleCatalogIcons})
+$script:CatalogGrid.Add_MouseWheel({param($sender,$eventArgs)$grid=$script:CatalogGrid;$scrollY=-$grid.AutoScrollPosition.Y;$maximum=[Math]::Max(0,$grid.VerticalScroll.Maximum-$grid.VerticalScroll.LargeChange+1);$target=[Math]::Max(0,[Math]::Min($maximum,$scrollY-[int]($eventArgs.Delta/120)*54));$grid.AutoScrollPosition=New-Object System.Drawing.Point(0,$target)})
+$script:CatalogGrid.Add_SizeChanged({Set-CatalogGridLayout;Load-VisibleCatalogIcons})
 $script:CatalogTips=New-Object System.Windows.Forms.ToolTip
 $script:CatalogTips.AutoPopDelay=12000;$script:CatalogTips.InitialDelay=450;$script:CatalogTips.ReshowDelay=100
 $script:CatalogSearch.Add_TextChanged({Render-AppCatalog})
