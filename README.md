@@ -6,7 +6,7 @@ An English-language PowerShell desktop assistant for reviewing Windows settings,
 
 ## Latest update
 
-Tweak ybx has been updated with a more responsive layout. The app catalog adjusts to the available window width, its cards wrap into rows, and the page can still scroll vertically. The layout is recalculated when the app opens or its window changes size. App, startup, device, and NVIDIA driver inventories now load in the background; searches use the loaded list, and cleanup, app removal, restore-point creation, and related long-running tasks no longer hold the main window while they run. When launched, the app asks Windows for administrator permission so approved system-wide actions can run. This release also refreshes the screenshots and clarifies what each tab does.
+Tweak ybx has been updated with a more responsive layout. The app catalog adjusts to the available window width, its cards wrap into rows, and the page can still scroll vertically. The layout is recalculated when the app opens or its window changes size. App, startup, device, and NVIDIA driver inventories now load in the background; searches use the loaded list, and cleanup, app removal, restore-point creation, and related long-running tasks no longer hold the main window while they run. When launched, the app asks Windows for administrator permission so approved system-wide actions can run. This release also adds a combined gaming and privacy setup with its own restore button, refreshes the screenshots, and clarifies what each tab does.
 
 ## Screenshots
 
@@ -55,7 +55,7 @@ Open PowerShell and paste this single line. This short command downloads the lat
 irm https://raw.githubusercontent.com/y1bx/Tweak-ybx/main/Launch-Tweak-ybx.ps1 | iex
 ```
 
-The command uses `iex` to start the small launcher script from this project's GitHub repository. The launcher downloads the app script into your temporary folder and checks its PowerShell syntax. The app then requests administrator permission through the Windows UAC prompt before it opens. Approve the prompt only if you want to run Tweak ybx with elevated rights. The Windows account must be an administrator or provide administrator credentials; canceling the prompt stops the app from opening. Administrator rights still cannot override Windows component protection or organization policies. The execution-policy bypass applies to that PowerShell process only; it does not change the computer's permanent policy. You can review the [PowerShell source](PC-Tweak-Assistant.ps1) before running it.
+The command uses `iex` to start the small launcher script from this project's GitHub repository. The launcher downloads the app script into your temporary folder and checks its PowerShell syntax. Tweak ybx displays a Yes/No permission question every time it starts. If it is not already elevated, choosing Yes also triggers the Windows UAC prompt. The Windows account must be an administrator or provide administrator credentials; declining either prompt stops the app from opening. Administrator rights still cannot override Windows component protection or organization policies. The execution-policy bypass applies to that PowerShell process only; it does not change the computer's permanent policy. You can review the [PowerShell source](PC-Tweak-Assistant.ps1) before running it.
 
 ### Run from the downloaded ZIP
 
@@ -92,7 +92,17 @@ The profiles only check options in the list. They do not change Windows until **
 
 High performance may use more power, increase heat, and reduce laptop battery life. Disabling background capture prevents Xbox Game Bar background recording. Disabling update peer sharing leaves Windows Update available but can increase internet use. End task may close an app without saving. Hiding the Widgets button changes the taskbar layout; it does not uninstall Widgets.
 
-The **Optional preferences** group is separate from the presets and starts unchecked. It includes the settings shown in the screenshot that are not already covered: detailed blue-screen and sign-in messages, lock-screen and sign-in appearance, new Outlook preference, Num Lock, S0/S3 sleep behavior, scroll bars, Settings home, Bing search, Start recommendations, Sticky Keys, battery percentage, taskbar Search and Task View, and window snapping. They join the existing dark mode, file visibility, mouse, Game Mode, taskbar, and long-path preferences. Each item has a short explanation, asks before applying, and is included in the saved registry backup. Some options depend on Windows version or hardware. S3 sleep can change sleep and wake behavior; S0 network connectivity can use more battery; Start recommendations can affect Windows Spotlight; and hidden files or extensions should be changed carefully.
+The **Gaming and privacy setup** group contains five settings. Select them individually or click **Apply gaming and privacy setup** to apply all five together:
+
+- **Enable optimizations for windowed games** enables Windows' graphics optimization for compatible DirectX 10 and 11 games in windowed or borderless mode. Restart affected games. Windows notes that Auto HDR can also enable this setting.
+- **Turn off peer-to-peer update sharing** stops Windows from sharing update downloads with other PCs. Windows Update stays available, but downloads may use more internet data.
+- **Turn off background game capture** prevents Xbox Game Bar from recording gameplay in the background. Background clips will not be available until restored.
+- **Enable Game Mode** asks Windows to prioritize games while they run. Results vary by PC and game.
+- **Block Windows text and image generation access** blocks apps from using Windows' text and image generation capability. This setting controls app permission; it does not mean AI is continually running in the background. Its availability depends on the Windows version.
+
+Before the setup is first applied, Tweak ybx saves the current values of these five settings separately. **Restore previous values** returns just these settings to their saved state, including removing values that Windows did not have before. It does not revert unrelated tweaks. If the setup is applied again before it is restored, the original saved values are kept.
+
+The **Optional preferences** group is separate from the presets and starts unchecked. It includes the settings shown in the screenshot that are not already covered: detailed blue-screen and sign-in messages, lock-screen and sign-in appearance, new Outlook preference, Num Lock, S0/S3 sleep behavior, scroll bars, Settings home, Bing search, Start recommendations, Sticky Keys, battery percentage, taskbar Search and Task View, and window snapping. They join the existing dark mode, file visibility, mouse, taskbar, and long-path preferences. Each item has a short explanation, asks before applying, and is included in the saved registry backup. Some options depend on Windows version or hardware. S3 sleep can change sleep and wake behavior; S0 network connectivity can use more battery; Start recommendations can affect Windows Spotlight; and hidden files or extensions should be changed carefully.
 
 `MPO display mode` separately restores Windows defaults or applies the compatibility or full-disable workaround. Display behavior can change; restart may be needed. `Ultimate Performance` separately creates a power profile and records its ID so the app can remove only the profile it created. It is intended for plugged-in desktop PCs and can increase power use, heat, and fan noise. These special actions also request confirmation and save a backup.
 
@@ -183,4 +193,3 @@ THIRD-PARTY-NOTICES.md   Third-party license notices
 ## License
 
 Released under the MIT License. See [LICENSE](LICENSE).
-
