@@ -16,7 +16,7 @@ The System page groups its controls into evenly sized rows for Windows preferenc
 
 ## Latest update
 
-This update adds a fixed execution area with a live operation name, elapsed time, and an activity indicator for background work. Actions show a review screen with their expected scope and reversal information before they run. A local history records completed changes and restart notes. Maintenance now scans temporary folders and shows estimated file counts and sizes before cleanup. The app catalog adds saved favorites, installed-app filtering, and a WinGet update scan. The interface also shows the current permission level, and selected tweaks and app cards have a visible description area.
+This update adds a one-action Brave cleanup option for Brave Leo AI Chat and Brave News, with saved values that can be restored. The Startup page can quickly select Adobe or Logitech Download Assistant entries for review and optional disabling. A Windows AI page is available for reviewing Copilot apps and opening the relevant Windows controls for AI features. System settings now include graphics, background apps, cross-device Resume, activity history, and notifications. Maintenance links to Windows Storage settings. The execution area, local history, cleanup preview, favorites, installed-app filtering, and WinGet update scan remain available.
 
 ## Screenshots
 
@@ -83,13 +83,19 @@ The launcher starts Windows PowerShell with an execution-policy bypass scoped to
 
 ### Install
 
-Includes **239 installable applications**, organized by category with search and multi-selection. Each entry provides an app name, description, package ID, and publisher icon or initials fallback. Icons are cached locally. Right-click a card to add or remove it from favorites. **Show installed apps** uses the app inventory already loaded by the app; it does not start another synchronous inventory scan. **Check for updates** asks WinGet for installed packages with updates, then shows matching catalog entries under **Updates only**. This update filter requires WinGet and only covers catalog entries with matching WinGet IDs.
+Includes **241 catalog entries**, organized by category with search and multi-selection. Availability depends on the package manager and Windows version. Each entry provides an app name, description, package ID, and publisher icon or initials fallback. Icons are cached locally. Right-click a card to add or remove it from favorites. **Show installed apps** uses the app inventory already loaded by the app; it does not start another synchronous inventory scan. **Check for updates** asks WinGet for installed packages with updates, then shows matching catalog entries under **Updates only**. This update filter requires WinGet and only covers catalog entries with matching WinGet IDs.
 
 Choose **WinGet** or **Chocolatey**, then install, upgrade, uninstall the selected catalog entries, or upgrade all packages known to the chosen manager. Actions run in the background so the main window remains responsive. The fixed execution area shows the operation and elapsed time, then reports success or failure and writes the result to local history. **Update all** may update applications beyond this catalog. Some apps have no ID for one selected package manager and will be skipped. Edge and selected Windows runtime packages are protected from catalog uninstallation; the installed-app management tab also protects Edge and core Windows components. The catalog includes app names, descriptions, categories, package-manager IDs, and publisher links; application icons load from publisher sites.
 
 ### Overview
 
 Shows Windows edition/version, processor, graphics adapter, memory, free space on the Windows drive, detected installed-app count, and enabled current-user startup count. **Refresh dashboard** rereads the information.
+
+### Windows AI
+
+Review detected Microsoft Copilot apps, select an installed app for the normal uninstall confirmation, or browse the **MS AI** category in Install. Microsoft 365 Copilot can also provide access to Office apps. Check the app name before removing it.
+
+The feature cards open Windows settings for text and image generation, Recall snapshots, Click to Do, camera effects, and the Copilot key. Paint, Notepad, and Photos open directly so you can review their available AI features. Change these options in Windows or the relevant app. Availability varies by Windows build, hardware, region, and account.
 
 ### Tweaks
 
@@ -117,6 +123,8 @@ Before the setup is first applied, Tweak ybx saves the current values of these f
 
 The **Optional preferences** group is separate from the presets and starts unchecked. It includes the settings shown in the screenshot that are not already covered: detailed blue-screen and sign-in messages, lock-screen and sign-in appearance, new Outlook preference, Num Lock, S0/S3 sleep behavior, scroll bars, Settings home, Bing search, Start recommendations, Sticky Keys, battery percentage, taskbar Search and Task View, and window snapping. They join the existing dark mode, file visibility, mouse, taskbar, and long-path preferences. Each item has a short explanation, asks before applying, and is included in the saved registry backup. Some options depend on Windows version or hardware. S3 sleep can change sleep and wake behavior; S0 network connectivity can use more battery; Start recommendations can affect Windows Spotlight; and hidden files or extensions should be changed carefully.
 
+The **Brave cleanup** action is one button for both changes: it disables the Brave Leo AI Chat entry in the sidebar and its address-bar integration, and turns off the Brave News feed on New Tab. It applies to the current Windows account through Brave's supported policies; restart Brave afterward. Brave may display “managed by your organization” while those policies are active. **Restore Brave settings** returns the two values to what they were before the first application.
+
 `MPO display mode` separately restores Windows defaults or applies the compatibility or full-disable workaround. Display behavior can change; restart may be needed. `Ultimate Performance` separately creates a power profile and records its ID so the app can remove only the profile it created. It is intended for plugged-in desktop PCs and can increase power use, heat, and fan noise. These special actions also request confirmation and save a backup.
 
 The interface uses a dark navy palette with blue active tabs and rounded buttons. It is an original layout inspired by common Windows utility patterns.
@@ -137,11 +145,11 @@ Before a confirmed action, a review window shows its scope, expected effect, and
 
 ### Startup
 
-Lists current-user `Run` registry entries and Startup-folder shortcuts. Selected entries can be disabled and restored from the app's saved backup. This list does not claim to include every Windows service or scheduled task.
+Lists current-user `Run` registry entries and Startup-folder shortcuts. **Select Adobe startup items** and **Select Logitech Download Assistant** mark matching entries for review; neither changes startup by itself. Use **Disable selected** to stop checked entries from starting automatically, after its confirmation. Tweak ybx saves disabled entries so they can be restored from this tab. Adobe network access is not blocked. This list does not claim to include every Windows service or scheduled task.
 
 ### System
 
-Confirmed shortcuts open Windows Startup apps, Windows Update, Power, Display, Default apps, **Adjust the appearance and performance of Windows**, BitLocker management, Windows Services, and Network Connections. The BitLocker shortcut only opens Windows controls; Tweak ybx does not decrypt drives or remove recovery protectors. The Services and Network shortcuts are review-only; changing services or disabling IPv6 can break Windows features or connectivity.
+Confirmed shortcuts open Windows Startup apps, Windows Update, Power, Display, graphics, Default apps, background app options, cross-device Resume, activity history, notifications, **Adjust the appearance and performance of Windows**, BitLocker management, Windows Services, and Network Connections. On Windows 11, background permissions are available from an individual supported app's **Advanced options**. The BitLocker shortcut only opens Windows controls; Tweak ybx does not decrypt drives or remove recovery protectors. The Services and Network shortcuts are review-only; changing services or disabling IPv6 can break Windows features or connectivity.
 
 ### Tools
 
@@ -161,6 +169,7 @@ Removal uses Windows PnPUtil without its force option, so Windows can refuse a p
 - **Scan temporary files** estimates file counts and sizes in the current user's `%TEMP%` and the Windows Temp folder. Review both folder totals before selecting **Clean reviewed files**. The estimate can change while Windows or apps are running.
 - **Clean reviewed files** removes items still present in those folders. Files in use or protected are skipped. Deletion cannot be undone.
 - **Open Windows Disk Cleanup** opens the Windows utility so you can review its categories before choosing what to remove.
+- **Open Storage settings** opens Windows Storage Sense options for review. Opening the page does not delete files.
 - **Clear DirectX shader cache** removes the current user's cache. Windows and games rebuild it; the first game launch afterward may stutter briefly.
 
 ### Recovery
@@ -193,7 +202,7 @@ The app reads local Windows information and does not send a diagnostic report. T
 
 ```text
 PC-Tweak-Assistant.ps1   Main Windows PowerShell 5.1 app
-app-catalog.json         Application catalog (239 packages)
+app-catalog.json         Application catalog (241 entries)
 Run-Tweak-ybx.bat        Launcher
 README.md                English user guide
 docs/images/             App screenshots

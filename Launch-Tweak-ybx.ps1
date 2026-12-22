@@ -8,12 +8,18 @@
     $logoUri = "https://raw.githubusercontent.com/y1bx/Tweak-ybx/main/assets/ybx-logo.png?refresh=$version"
     $iconUri = "https://raw.githubusercontent.com/y1bx/Tweak-ybx/main/assets/ybx.ico?refresh=$version"
     $catalogUri = "https://raw.githubusercontent.com/y1bx/Tweak-ybx/main/app-catalog.json?refresh=$version"
+    $copilotUri = "https://raw.githubusercontent.com/y1bx/Tweak-ybx/main/assets/copilot.png?refresh=$version"
     $logoPath = Join-Path $env:TEMP 'Tweak-ybx-logo.png'
     $iconPath = Join-Path $env:TEMP 'Tweak-ybx.ico'
     $catalogPath = Join-Path $env:TEMP 'Tweak-ybx-app-catalog.json'
     Invoke-WebRequest -UseBasicParsing -Uri $logoUri -OutFile $logoPath -ErrorAction Stop
     Invoke-WebRequest -UseBasicParsing -Uri $iconUri -OutFile $iconPath -ErrorAction Stop
     Invoke-WebRequest -UseBasicParsing -Uri $catalogUri -OutFile $catalogPath -ErrorAction Stop
+    try {
+      Invoke-WebRequest -UseBasicParsing -Uri $copilotUri -OutFile (Join-Path $env:TEMP 'Tweak-ybx-copilot.png') -ErrorAction Stop
+    } catch {
+      # The app can display initials if the optional image is unavailable.
+    }
     $sourceInfo = Invoke-RestMethod -UseBasicParsing -Uri $uri -Headers @{Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'} -ErrorAction Stop
     if($sourceInfo.encoding -ne 'base64' -or [string]::IsNullOrWhiteSpace([string]$sourceInfo.content)) { throw 'GitHub did not return the script source.' }
     $sourceBytes = [Convert]::FromBase64String(([string]$sourceInfo.content -replace '\s',''))

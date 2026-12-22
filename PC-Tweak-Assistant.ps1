@@ -171,6 +171,11 @@ $script:RegistryTweaks = @{
     @{Path='HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers';Name='DisableOverlays';Value=0;Kind='DWord'}
   )
 }
+$script:BraveFeatureBackupFile=Join-Path $script:StateDir 'brave-features-backup.json'
+$script:BraveFeatureValues=@(
+  @{Path='HKCU:\Software\Policies\BraveSoftware\Brave';Name='BraveAIChatEnabled';Value=0;Kind='DWord'},
+  @{Path='HKCU:\Software\Policies\BraveSoftware\Brave';Name='BraveNewsDisabled';Value=1;Kind='DWord'}
+)
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -236,6 +241,16 @@ function Get-UiGlyphImage([string]$Name,[int]$Size=32) {
         Draw-UiOutline $graphics $pen 5 5 6 6 1.2;Draw-UiOutline $graphics $pen 13 5 6 6 1.2
         Draw-UiOutline $graphics $pen 5 13 6 6 1.2;Draw-UiOutline $graphics $pen 13 13 6 6 1.2
         Draw-UiSegment $graphics $pen 15 16 17 16
+      }
+      'Windows AI' {
+        Draw-UiOutline $graphics $pen 6 6 12 12 2
+        Draw-UiOutline $graphics $pen 9 9 6 6 1
+        foreach($position in @(9,12,15)) {
+          Draw-UiSegment $graphics $pen $position 4 $position 6
+          Draw-UiSegment $graphics $pen $position 18 $position 20
+          Draw-UiSegment $graphics $pen 4 $position 6 $position
+          Draw-UiSegment $graphics $pen 18 $position 20 $position
+        }
       }
       'Startup' {
         $graphics.DrawArc($pen,[single]5,[single]6,[single]14,[single]14,[single] -55,[single]290)
@@ -517,6 +532,82 @@ function Save-GamingSetupBackup {
   }
   $snapshot=Get-RegistrySnapshot -Keys $script:GamingSetupKeys
   ConvertTo-Json -InputObject $snapshot -Depth 8 | Set-Content -LiteralPath $script:GamingSetupBackupFile -Encoding UTF8
+}
+function Test-BraveFeatureSnapshot($Snapshot) {
+  $records=@($Snapshot.Registry)
+  if($records.Count -ne $script:BraveFeatureValues.Count) { return $false }
+  foreach($definition in $script:BraveFeatureValues) {
+    $matches=@($records | Where-Object {$_.Path -eq $definition.Path -and $_.Name -eq $definition.Name})
+    if($matches.Count -ne 1) { return $false }
+    if($matches[0].Exists -and ($matches[0].Kind -ne 'DWord' -or [int]$matches[0].Value -notin @(0,1))) { return $false }
+  }
+  return $true
+}
+function Save-BraveFeatureBackup {
+  if(Test-Path -LiteralPath $script:BraveFeatureBackupFile) {
+    try {
+      $existing=Get-Content -LiteralPath $script:BraveFeatureBackupFile -Raw | ConvertFrom-Json -ErrorAction Stop
+      if(Test-BraveFeatureSnapshot $existing) { return }
+      throw 'The existing Brave backup is incomplete. No browser setting was changed.'
+    } catch { throw ('The existing Brave backup could not be read. No browser setting was changed. '+$_.Exception.Message) }
+  }
+  $records=@()
+  foreach($definition in $script:BraveFeatureValues) {
+    $exists=$false;$value=$null;$kind=$null
+    if(Test-Path -LiteralPath $definition.Path) {
+      $key=Get-Item -LiteralPath $definition.Path
+      if($key.GetValueNames() -contains $definition.Name) {
+        $exists=$true;$value=$key.GetValue($definition.Name,$null,'DoNotExpandEnvironmentNames');$kind=$key.GetValueKind($definition.Name).ToString()
+      }
+    }
+    $records+=@{Path=$definition.Path;Name=$definition.Name;Exists=$exists;Value=$value;Kind=$kind}
+  }
+  New-Item -ItemType Directory -Path $script:StateDir -Force | Out-Null
+  ConvertTo-Json -InputObject @{Registry=@($records);SavedAt=(Get-Date).ToString('o')} -Depth 6 | Set-Content -LiteralPath $script:BraveFeatureBackupFile -Encoding UTF8
+}
+function Apply-BraveCleanup {
+  $description='This applies both changes to the current Windows account:'+[Environment]::NewLine+[Environment]::NewLine+'• Disable Brave Leo AI Chat: removes the Leo chat entry from the sidebar and address-bar integration.'+[Environment]::NewLine+'• Disable Brave News: removes the news feed from Brave New Tab.'+[Environment]::NewLine+[Environment]::NewLine+'Brave must be restarted. While these supported Brave policies are active, Brave may show “managed by your organization.” The saved values can be restored from this same page.'
+  if(-not (Confirm-Action 'Apply Brave cleanup' $description 'Use Restore Brave settings here to return both options to their saved values.')) { Set-Status 'Canceled. Brave settings were not changed.';return }
+  if(-not (Is-Admin)) { Show-Notice 'Reopen Tweak ybx as Administrator before applying the Brave settings.' 'Administrator permission required' 'Warning';return }
+  try {
+    Save-BraveFeatureBackup
+    foreach($definition in $script:BraveFeatureValues) {
+      New-Item -Path $definition.Path -Force | Out-Null
+      Set-ItemProperty -LiteralPath $definition.Path -Name $definition.Name -Type $definition.Kind -Value $definition.Value -ErrorAction Stop
+    }
+    Set-Status 'Brave cleanup applied. Restart Brave to turn off Leo and Brave News.'
+    Add-ChangeHistory 'Apply Brave cleanup' 'Completed' $true 'Disabled Brave Leo AI Chat (sidebar and address-bar integration) and the Brave News New Tab feed for the current Windows account.'
+    Show-Notice 'Brave Leo AI Chat and Brave News are now disabled for this Windows account. Restart Brave to apply. Use Restore Brave settings to undo.' 'Brave cleanup applied'
+  } catch {
+    Set-Status 'Could not apply the Brave cleanup settings.'
+    Add-ChangeHistory 'Apply Brave cleanup' 'Failed' $false $_.Exception.Message
+    Show-Notice $_.Exception.Message 'Brave settings error' 'Error'
+  }
+}
+function Restore-BraveCleanup {
+  if(-not (Test-Path -LiteralPath $script:BraveFeatureBackupFile)) { Show-Notice 'There are no saved Brave values to restore.';return }
+  if(-not (Confirm-Action 'Restore Brave settings' 'Returns Brave Leo AI Chat and Brave News to their values from before the first cleanup was applied. Restart Brave afterward.')) { Set-Status 'Canceled. Brave settings were not changed.';return }
+  if(-not (Is-Admin)) { Show-Notice 'Reopen Tweak ybx as Administrator before restoring the Brave settings.' 'Administrator permission required' 'Warning';return }
+  try {
+    $snapshot=Get-Content -LiteralPath $script:BraveFeatureBackupFile -Raw | ConvertFrom-Json -ErrorAction Stop
+    if(-not (Test-BraveFeatureSnapshot $snapshot)) { throw 'The saved Brave settings backup is incomplete or invalid; no values were restored.' }
+    foreach($entry in @($snapshot.Registry)) {
+      if($entry.Exists) {
+        New-Item -Path $entry.Path -Force | Out-Null
+        Set-ItemProperty -LiteralPath $entry.Path -Name $entry.Name -Value $entry.Value -Type ([Microsoft.Win32.RegistryValueKind]$entry.Kind) -ErrorAction Stop
+      } elseif(Test-Path -LiteralPath $entry.Path) {
+        Remove-ItemProperty -LiteralPath $entry.Path -Name $entry.Name -ErrorAction SilentlyContinue
+      }
+    }
+    Remove-Item -LiteralPath $script:BraveFeatureBackupFile -Force -ErrorAction Stop
+    Set-Status 'Brave settings restored. Restart Brave to apply.'
+    Add-ChangeHistory 'Restore Brave settings' 'Completed' $true 'Restored the original Brave Leo and Brave News policy values for the current Windows account.'
+    Show-Notice 'The original Brave settings were restored. Restart Brave to apply.' 'Brave settings restored'
+  } catch {
+    Set-Status 'Could not restore the saved Brave settings.'
+    Add-ChangeHistory 'Restore Brave settings' 'Failed' $false $_.Exception.Message
+    Show-Notice $_.Exception.Message 'Brave restore error' 'Error'
+  }
 }
 function Restore-GamingSetup {
   if(-not (Test-Path -LiteralPath $script:GamingSetupBackupFile)) { Show-Notice 'No previous gaming and privacy setup values were saved yet.';return }
@@ -832,6 +923,26 @@ function Render-StartupList {
   $disabled=@($script:StartupEntries | Where-Object {-not $_.Enabled}).Count
   $script:StartupCountLabel.Text=('Enabled: {0} | Disabled by Tweak ybx: {1}' -f $enabled,$disabled)
 }
+function Test-StartupVendorMatch($Entry,[string]$Vendor) {
+  $text=('{0} {1}' -f [string]$Entry.Name,[string]$Entry.Command)
+  switch($Vendor) {
+    'Adobe' { return ($text -match '(?i)Adobe|Acrobat|Creative Cloud|CCXProcess|CoreSync') }
+    'Logitech' { return ($text -match '(?i)Logitech Download Assistant|LogiLDA') }
+    default { return $false }
+  }
+}
+function Select-StartupVendor([string]$Vendor) {
+  if(-not $script:StartupList -or $script:StartupList.IsDisposed) { return }
+  if($script:StartupSearch) { $script:StartupSearch.Text='';if($script:StartupSearchTimer){$script:StartupSearchTimer.Stop()} }
+  Render-StartupList
+  foreach($row in $script:StartupList.Items) { $row.Checked=$false }
+  $matches=0
+  foreach($row in $script:StartupList.Items) {
+    if($row.Tag.Enabled -and (Test-StartupVendorMatch $row.Tag $Vendor)) { $row.Checked=$true;$matches++ }
+  }
+  if($matches -eq 0) { Set-Status (('No enabled {0} startup items were found in this account.' -f $Vendor));return }
+  Set-Status (('{0} enabled startup item(s) selected. Review the list, then choose Disable selected if you want to stop them.' -f $matches))
+}
 function New-StartupInventoryWorker {
   return {
     param([string]$BackupPath)
@@ -976,6 +1087,7 @@ function New-AppPlaceholder([string]$Name,[int]$Size=24) {
 }
 function Request-AppIcon($App,$Tile) {
   $appKey=[string]$App.Key
+  if($appKey -in @('mscopilot','ms365copilot')) {return}
   if($script:LoadedIcons.ContainsKey($appKey) -or $script:RequestedIcons.ContainsKey($appKey)){return}
   $iconSize=[Math]::Max(16,[int][Math]::Round(24*$script:CatalogZoom*$script:AppZoom/10000.0))
   $cacheDir=Join-Path $script:StateDir 'AppIcons'
@@ -1144,6 +1256,10 @@ function Render-AppCatalog {
     $displayName=[string]$app.Name;if($script:FavoriteKeys.ContainsKey([string]$app.Key)){$displayName='* '+$displayName}
     $tile=New-Button $displayName 0 0 136
     $tile.Size=New-Object System.Drawing.Size(136,$tileHeight);$tile.Font=New-Object System.Drawing.Font('Segoe UI',[single]$tileFontSize);$tile.AutoEllipsis=$true;$tile.TextImageRelation=[System.Windows.Forms.TextImageRelation]::ImageBeforeText;$tile.ImageAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.TextAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.Padding=New-Object System.Windows.Forms.Padding(6,2,3,2);$tile.Tag=$app;$tile.Image=New-AppPlaceholder $app.Name $iconSize
+    if($app.Key -in @('mscopilot','ms365copilot')) {
+      $brand=Get-CopilotBrandImage $iconSize
+      if($brand) {$tile.Image.Dispose();$tile.Image=$brand}
+    }
     $tile.Add_MouseWheel({param($sender,$eventArgs)Invoke-CatalogWheel $sender $eventArgs})
     if($script:CatalogSelected.ContainsKey($app.Key)){$tile.BackColor=[Drawing.Color]::FromArgb(44,91,150)}
   $tooltip=[string]$app.Description;if($tooltip.Length -gt 180){$tooltip=$tooltip.Substring(0,177)+'...'};if($app.Foss){$tooltip+=' (Free and open source software.)'}
@@ -1251,6 +1367,7 @@ function Apply-AppInventory($Payload) {
   $script:DashboardFree=[string]$Payload.Free
   $script:AppInventoryReady=$true
   Render-AppList
+  if($script:AiAppSelect){Update-WindowsAiInventory}
   if($script:CatalogInstalledOnly){Render-AppCatalog}
   Update-DashboardCounts
   if($script:PendingAppComparison -and $script:PendingAppComparison.ContainsKey('Removed') -and $script:PendingAppComparison.ContainsKey('Failed')) {
@@ -1286,8 +1403,12 @@ function New-AppUninstallWorker {
   return [scriptblock]::Create($workerSource)
 }
 
-function Uninstall-SelectedApps {
-  $selected=@($script:AppList.CheckedItems | ForEach-Object {$_.Tag})
+function Uninstall-SelectedApps([object[]]$Apps) {
+  if($PSBoundParameters.ContainsKey('Apps')) {
+    $selected=@($Apps)
+  } else {
+    $selected=@($script:AppList.CheckedItems | ForEach-Object {$_.Tag})
+  }
   if($selected.Count -eq 0) { Show-Notice 'Check one or more removable apps first.'; return }
   $protected=@($selected | Where-Object {$_.Protected -or -not $_.CanRemove})
   $removable=@($selected | Where-Object {$_.CanRemove -and -not $_.Protected})
@@ -1296,6 +1417,9 @@ function Uninstall-SelectedApps {
   $extra=''
   if($removable.Count -gt $names.Count) { $extra=(' and {0} more' -f ($removable.Count-$names.Count)) }
   $message='The selected apps will be uninstalled one by one using their registered uninstallers. Store apps are removed from the current account. This can remove app data and cannot be undone with System Restore.'+[Environment]::NewLine+[Environment]::NewLine+($names -join [Environment]::NewLine)+$extra
+  if(@($removable | Where-Object {$_.Name -in @('Microsoft 365 Copilot','Microsoft.365Copilot')}).Count) {
+    $message+=[Environment]::NewLine+[Environment]::NewLine+'Microsoft 365 Copilot may also provide access to Office apps. Review this app carefully before removing it.'
+  }
   if($protected.Count -gt 0) { $message+=[Environment]::NewLine+[Environment]::NewLine+('{0} protected item(s), including Edge or Windows components, will be skipped.' -f $protected.Count) }
   if(-not (Confirm-Action 'Confirm app removal' $message 'App removal cannot be undone with System Restore. Reinstall the app with its publisher or package manager.')) { return }
   $before=Get-SystemSummary
@@ -1304,6 +1428,48 @@ function Uninstall-SelectedApps {
   $json=ConvertTo-Json -InputObject @($removable) -Depth 6 -Compress
   Start-UiBackgroundTask -Name 'uninstall' -ScriptBlock $worker -Arguments @($json)
   Set-Status ('Removing {0} selected apps in the background...' -f $removable.Count)
+}
+
+function Get-CopilotBrandImage([int]$Size=32) {
+  $path=Join-Path $PSScriptRoot 'assets\copilot.png'
+  if(-not (Test-Path -LiteralPath $path)) {$path=Join-Path $env:TEMP 'Tweak-ybx-copilot.png'}
+  if(-not (Test-Path -LiteralPath $path)) {return $null}
+  try {
+    $source=[Drawing.Image]::FromFile($path)
+    try {return (New-Object Drawing.Bitmap($source,$Size,$Size))} finally {$source.Dispose()}
+  } catch {return $null}
+}
+function Update-WindowsAiInventory {
+  if(-not $script:AiAppSelect) {return}
+  $script:AiAppMatches=@()
+  if($script:AppInventoryReady) {
+    $script:AiAppMatches=@($script:AppEntries | Where-Object {
+      $_.Name -in @('Microsoft.Copilot','Microsoft.365Copilot','Microsoft Copilot','Microsoft 365 Copilot','Copilot') -and
+      ($_.Name -like 'Microsoft.*' -or $_.Publisher -match 'Microsoft')
+    } | Sort-Object Name)
+  }
+  $script:AiAppSelect.Items.Clear()
+  foreach($app in $script:AiAppMatches) {[void]$script:AiAppSelect.Items.Add(('{0}  |  {1}' -f $app.Name,$app.Type))}
+  if($script:AiAppMatches.Count -gt 0) {
+    $script:AiAppSelect.SelectedIndex=0
+    $script:AiAppStatus.Text='Select an installed Copilot app to review removal.'
+  } elseif($script:AppInventoryReady) {
+    $script:AiAppStatus.Text='No matching standalone Copilot app was detected.'
+  } else {
+    $script:AiAppStatus.Text='Loading installed apps...'
+  }
+  $index=$script:AiAppSelect.SelectedIndex
+  $script:AiRemoveButton.Enabled=($index -ge 0 -and $index -lt $script:AiAppMatches.Count -and $script:AiAppMatches[$index].CanRemove -and -not $script:AiAppMatches[$index].Protected)
+}
+function Open-WindowsFeaturePage($ControlInfo) {
+  if(-not (Confirm-Action ('Open '+$ControlInfo.Title) $ControlInfo.Description 'Opening this page makes no changes. Review any changes in Windows or the app.')) {return}
+  try {
+    Start-Process -FilePath $ControlInfo.Destination -ErrorAction Stop
+    Set-Status ('Opened '+$ControlInfo.Title+'.')
+  } catch {
+    Set-Status ('Could not open '+$ControlInfo.Title+'.')
+    Show-Notice $_.Exception.Message 'Could not open settings' 'Warning'
+  }
 }
 
 $script:Form=New-Object System.Windows.Forms.Form
@@ -1457,6 +1623,7 @@ function Set-AppZoom([int]$Delta) {
   if($script:DashboardCards){Update-OverviewLayout}
   if($script:SystemGroups){Update-SystemPageLayout}
   if($script:CatalogGrid){Update-InstallPageLayout}
+  if($script:AiFlow){Update-WindowsAiLayout}
 }
 $script:UIZoomOut=New-Button '-' 0 0 32;$script:UIZoomOut.Size=New-Object System.Drawing.Size(32,28);$script:UIZoomOut.Anchor='Top,Right'
 $script:UIZoomLabel=New-Label '100%' 0 0 44 28 9;$script:UIZoomLabel.TextAlign=[System.Drawing.ContentAlignment]::MiddleCenter;$script:UIZoomLabel.Anchor='Top,Right'
@@ -1673,10 +1840,10 @@ $installTab.Add_SizeChanged({Request-InstallPageLayout})
 $script:Form.Add_SizeChanged({Request-InstallPageLayout})
 $script:Form.Add_Shown({$null=$script:Form.BeginInvoke([Action]{Update-InstallPageLayout})})
 $script:CatalogCategoryButtons=@{}
-$script:CatalogCategories=@('All','Browsers','Communications','Development','Document','Games','Microsoft Tools','Multimedia Tools','Pro Tools','Selfhosted Tools','Utilities')
+$script:CatalogCategories=@('All','Browsers','Communications','Development','Document','Games','Microsoft Tools','Microsoft AI','Multimedia Tools','Pro Tools','Selfhosted Tools','Utilities')
 foreach($category in $script:CatalogCategories) {
   $categoryLabel=$category
-  switch($category){'Communications'{$categoryLabel='Comms'};'Document'{$categoryLabel='Documents'};'Microsoft Tools'{$categoryLabel='MS Tools'};'Multimedia Tools'{$categoryLabel='Multimedia'};'Selfhosted Tools'{$categoryLabel='Selfhosted'}}
+  switch($category){'Communications'{$categoryLabel='Comms'};'Document'{$categoryLabel='Documents'};'Microsoft Tools'{$categoryLabel='MS Tools'};'Microsoft AI'{$categoryLabel='MS AI'};'Multimedia Tools'{$categoryLabel='Multimedia'};'Selfhosted Tools'{$categoryLabel='Selfhosted'}}
   $catButton=New-Button $categoryLabel 0 0 ([Math]::Max(74,[Math]::Min(100,($categoryLabel.Length*6+20))))
   $catButton.Height=30;$catButton.Font=New-Object System.Drawing.Font('Segoe UI',8);$catButton.AutoEllipsis=$true;$catButton.Margin=New-Object System.Windows.Forms.Padding(2,3,2,3);$catButton.Tag=$category
   $catButton.Add_Click({
@@ -1847,8 +2014,16 @@ $mpoMode.BackColor=[System.Drawing.Color]::FromArgb(35,42,54);$mpoMode.ForeColor
   $ultimateEnable=New-Button 'Enable Ultimate Performance' 570 654 220;$ultimateDisable=New-Button 'Remove Tweak ybx plan' 805 654 205
 $tweaksTab.Controls.AddRange([System.Windows.Forms.Control[]]@($ultimateEnable,$ultimateDisable))
   $tweaksTab.Controls.Add((New-Label 'MPO can affect display behavior; restart may be needed. Ultimate Performance is intended for plugged-in desktops and can increase power use and heat.' 22 696 1030 34 9))
+  $tweaksTab.Controls.Add((New-Label 'Brave AI and News' 22 744 240 24 11))
+  $tweaksTab.Controls.Add((New-Label 'One action disables Brave Leo AI Chat (sidebar and address bar) plus the Brave News feed on New Tab. Restart Brave to apply; restore the saved values here.' 22 774 1030 42 9))
+  $braveCleanupButton=New-Button 'Disable Brave AI & News' 22 824 205
+  $restoreBraveButton=New-Button 'Restore Brave settings' 240 824 205
+  $braveCleanupButton.BackColor=[System.Drawing.Color]::FromArgb(37,99,170)
+  $tweaksTab.Controls.AddRange([System.Windows.Forms.Control[]]@($braveCleanupButton,$restoreBraveButton))
   $gamingSetupButton.Add_Click({Apply-Tweaks $script:GamingSetupKeys})
   $restoreGamingSetupButton.Add_Click({Restore-GamingSetup})
+$braveCleanupButton.Add_Click({Apply-BraveCleanup})
+$restoreBraveButton.Add_Click({Restore-BraveCleanup})
 $mpoButton.Add_Click({
   if($mpoMode.SelectedIndex -lt 0) {Show-Notice 'Choose an MPO mode first.';return}
   $mode=@('Enabled','Compatibility','FullyDisabled')[$mpoMode.SelectedIndex]
@@ -2071,19 +2246,24 @@ $startupTab.Controls.Add($script:StartupList)
 $startupSide=New-Object System.Windows.Forms.GroupBox
 $startupSide.Text='Before / after';$startupSide.Location=New-Object System.Drawing.Point(738,94);$startupSide.Size=New-Object System.Drawing.Size(250,382);$startupSide.ForeColor=[System.Drawing.Color]::White
 $startupTab.Controls.Add($startupSide)
-$script:StartupBefore=New-Label 'Before: waiting for list' 12 29 224 44 9
-$script:StartupAfter=New-Label 'After: choose a change' 12 78 224 44 9
+$script:StartupBefore=New-Label 'Before: waiting for list' 12 25 224 28 9
+$script:StartupAfter=New-Label 'After: choose a change' 12 57 224 32 9
 $startupSide.Controls.Add($script:StartupBefore);$startupSide.Controls.Add($script:StartupAfter)
-$selectStartupButton=New-Button 'Select enabled' 12 140 220
-$disableStartupButton=New-Button 'Disable selected' 12 186 220
-$restoreStartupButton=New-Button 'Restore selected' 12 232 220
-$clearStartupButton=New-Button 'Clear selection' 12 278 220
-$startupSide.Controls.AddRange([System.Windows.Forms.Control[]]@($selectStartupButton,$disableStartupButton,$restoreStartupButton,$clearStartupButton))
-$startupSide.Controls.Add((New-Label 'Only current-user Run entries and Startup-folder shortcuts are managed.' 12 326 224 42 9))
-$startupTab.Controls.Add((New-Label 'Disabling an item removes its auto-start entry; the saved copy can be restored from this tab.' 20 493 950 34 9))
+$selectStartupButton=New-Button 'Select enabled' 12 98 220
+$selectAdobeStartupButton=New-Button 'Select Adobe startup items' 12 136 220
+$selectLogitechStartupButton=New-Button 'Select Logitech Download Assistant' 12 174 220
+$disableStartupButton=New-Button 'Disable selected' 12 212 220
+$restoreStartupButton=New-Button 'Restore selected' 12 250 220
+$clearStartupButton=New-Button 'Clear selection' 12 288 220
+foreach($startupButton in @($selectStartupButton,$selectAdobeStartupButton,$selectLogitechStartupButton,$disableStartupButton,$restoreStartupButton,$clearStartupButton)) {$startupButton.Size=New-Object System.Drawing.Size(220,34)}
+$startupSide.Controls.AddRange([System.Windows.Forms.Control[]]@($selectStartupButton,$selectAdobeStartupButton,$selectLogitechStartupButton,$disableStartupButton,$restoreStartupButton,$clearStartupButton))
+$startupSide.Controls.Add((New-Label 'Only current-user Run entries and Startup-folder shortcuts are managed.' 12 330 224 42 8))
+$startupTab.Controls.Add((New-Label 'Quick selection only marks matching entries. Review them, then use Disable selected; disabled entries can be restored from this tab.' 20 493 950 34 9))
 $script:StartupSearch.Add_TextChanged({$script:StartupSearchTimer.Stop();$script:StartupSearchTimer.Start()})
 $refreshStartup.Add_Click({if(Confirm-Action 'Refresh startup list' 'Reads this account current startup entries again. It does not enable or disable anything.') {Refresh-StartupList}})
 $selectStartupButton.Add_Click({if(Confirm-Action 'Select enabled startup items' 'Checks startup items currently enabled for this account. It does not disable them.') {foreach($row in $script:StartupList.Items){$row.Checked=[bool]$row.Tag.Enabled};Set-Status 'Enabled startup items selected.'}})
+$selectAdobeStartupButton.Add_Click({Select-StartupVendor 'Adobe'})
+$selectLogitechStartupButton.Add_Click({Select-StartupVendor 'Logitech'})
 $disableStartupButton.Add_Click({Disable-SelectedStartup})
 $restoreStartupButton.Add_Click({Restore-SelectedStartup})
 $clearStartupButton.Add_Click({if(Confirm-Action 'Clear startup selection' 'Unchecks selected startup rows. It does not change Windows startup settings.') {foreach($row in $script:StartupList.Items){$row.Checked=$false};Set-Status 'Startup selection cleared.'}})
@@ -2108,13 +2288,20 @@ $appearanceButton=New-Button 'Performance options' 0 0 200
 $bitlockerButton=New-Button 'BitLocker settings' 0 0 200
 $servicesButton=New-Button 'Windows Services' 0 0 200
 $networkButton=New-Button 'Network adapters' 0 0 200
+$graphicsButton=New-Button 'Graphics settings' 0 0 200
+$backgroundButton=New-Button 'Background apps' 0 0 200
+$resumeButton=New-Button 'Cross-device Resume' 0 0 200
+$activityButton=New-Button 'Activity history' 0 0 200
+$notificationsButton=New-Button 'Notifications' 0 0 200
 
 $systemIcons=@(
   @{Button=$startupButton;Icon='Startup'},@{Button=$updateButton;Icon='Maintenance'},
   @{Button=$browserButton;Icon='Browser'},@{Button=$powerButton;Icon='Startup'},
   @{Button=$displayButton;Icon='System'},@{Button=$appearanceButton;Icon='CPU'},
   @{Button=$bitlockerButton;Icon='Lock'},@{Button=$servicesButton;Icon='Tools'},
-  @{Button=$networkButton;Icon='Network'}
+  @{Button=$networkButton;Icon='Network'},@{Button=$graphicsButton;Icon='GPU'},
+  @{Button=$backgroundButton;Icon='Apps'},@{Button=$resumeButton;Icon='Startup'},
+  @{Button=$activityButton;Icon='History'},@{Button=$notificationsButton;Icon='System'}
 )
 foreach($item in $systemIcons) {
   $button=$item.Button
@@ -2131,7 +2318,8 @@ foreach($item in $systemIcons) {
 $script:SystemGroups=New-Object System.Collections.ArrayList
 foreach($group in @(
   @{Title='Windows preferences';Buttons=@($startupButton,$updateButton,$browserButton)},
-  @{Title='Device and performance';Buttons=@($powerButton,$displayButton,$appearanceButton)},
+  @{Title='Device and performance';Buttons=@($powerButton,$displayButton,$appearanceButton,$graphicsButton)},
+  @{Title='App activity';Buttons=@($backgroundButton,$resumeButton,$activityButton,$notificationsButton)},
   @{Title='System tools';Buttons=@($bitlockerButton,$servicesButton,$networkButton)}
 )) {
   $label=New-Label $group.Title 0 0 300 26 10
@@ -2182,6 +2370,16 @@ $appearanceButton.Add_Click({if(Confirm-Action 'Adjust visual performance' 'Open
 $bitlockerButton.Add_Click({if(Confirm-Action 'Review BitLocker settings' 'Opens the Windows drive-encryption management page. Tweak ybx will not decrypt drives or remove recovery protectors. Decryption can expose your files if the device is lost.') {Start-Process 'control.exe' -ArgumentList '/name Microsoft.BitLockerDriveEncryption';Set-Status 'Opened BitLocker management.'}})
 $servicesButton.Add_Click({if(Confirm-Action 'Review Windows services' 'Opens the Services console for review. Changing Windows services can disable updates, networking, audio, printing, or sign-in. Tweak ybx does not change any service here.') {Start-Process 'services.msc';Set-Status 'Opened Windows Services.'}})
 $networkButton.Add_Click({if(Confirm-Action 'Review network adapters' 'Opens Network Connections. Disabling IPv6 or changing adapter properties can disrupt internet access, VPNs, or local network features. Tweak ybx does not change adapter settings here.') {Start-Process 'ncpa.cpl';Set-Status 'Opened Network Connections.'}})
+foreach($link in @(
+  @{Button=$graphicsButton;Title='Graphics settings';Description='Review Windows graphics options, including optimizations for windowed games on supported systems.';Destination='ms-settings:display-advancedgraphics'},
+  @{Button=$backgroundButton;Title='Background apps';Description='Open Installed apps. For a supported app, choose its menu, Advanced options, then Background apps permissions.';Destination='ms-settings:appsfeatures'},
+  @{Button=$resumeButton;Title='Cross-device Resume';Description='Open Windows app settings, then Apps > Resume to choose supported apps that can continue activity from another device.';Destination='ms-settings:appsfeatures'},
+  @{Button=$activityButton;Title='Activity history';Description='Review Windows activity history options. Availability depends on your Windows version.';Destination='ms-settings:privacy-activityhistory'},
+  @{Button=$notificationsButton;Title='Notifications';Description='Review Windows notifications and choose which apps can send them.';Destination='ms-settings:notifications'}
+)) {
+  $link.Button.Tag=$link
+  $link.Button.Add_Click({param($sender,$eventArgs) Open-WindowsFeaturePage $sender.Tag})
+}
 
 $toolsTab=New-Tab 'Tools'
 $toolsTab.Controls.Add((New-Label 'Optional utilities from their publishers. Tweak ybx opens the official download page; you choose whether to download or install.' 24 24 1000 52 11))
@@ -2240,6 +2438,9 @@ $maintenanceTab.Controls.Add((New-Label 'Windows and games rebuild this cache. T
 $script:ShaderResult=New-Label 'No shader cache cleanup yet.' 24 552 950 32 10
 $maintenanceTab.Controls.Add($script:ShaderResult)
 $shaderButton.Add_Click({Clear-ShaderCache})
+$storageButton=New-Button 'Open Storage settings' 304 410 220
+$maintenanceTab.Controls.Add($storageButton)
+$storageButton.Add_Click({Open-WindowsFeaturePage @{Title='Storage settings';Description='Review storage usage and Storage Sense options in Windows. Opening this page does not delete files.';Destination='ms-settings:storagesense'}})
 
 $recoveryTab=New-Tab 'Recovery'
 $recoveryTab.Controls.Add((New-Label 'Create a Windows restore point, or restore the settings backed up by this tool.' 24 26 920 42 11))
@@ -2266,6 +2467,128 @@ $script:HistoryList.BackColor=[System.Drawing.Color]::FromArgb(29,35,46);$script
 [void]$script:HistoryList.Columns.Add('Change',250);[void]$script:HistoryList.Columns.Add('Time',165);[void]$script:HistoryList.Columns.Add('Result',145);[void]$script:HistoryList.Columns.Add('Restart required',170);$historyTab.Controls.Add($script:HistoryList)
 $refreshHistoryButton=New-Button 'Refresh history' 24 498 180;$historyTab.Controls.Add($refreshHistoryButton);$refreshHistoryButton.Add_Click({Refresh-ChangeHistory})
 Refresh-ChangeHistory
+
+$aiTab=New-Tab 'Windows AI'
+$script:AiHeader=New-Object System.Windows.Forms.Panel
+$script:AiHeader.Dock='Top';$script:AiHeader.Height=145
+$script:AiHeader.BackColor=[Drawing.Color]::FromArgb(29,35,46)
+$script:AiFlow=New-Object System.Windows.Forms.FlowLayoutPanel
+$script:AiFlow.Dock='Fill';$script:AiFlow.AutoScroll=$true;$script:AiFlow.WrapContents=$true
+$script:AiFlow.FlowDirection='LeftToRight';$script:AiFlow.BackColor=$aiTab.BackColor
+$aiTab.Controls.Add($script:AiFlow);$aiTab.Controls.Add($script:AiHeader)
+
+$script:AiLogo=New-Object System.Windows.Forms.PictureBox
+$script:AiLogo.SizeMode='Zoom';$script:AiLogo.Image=Get-CopilotBrandImage 48
+if(-not $script:AiLogo.Image){$script:AiLogo.Image=Get-UiGlyphImage 'Windows AI' 48}
+$script:AiHeader.Controls.Add($script:AiLogo)
+$script:AiTitle=New-Label 'Microsoft Copilot apps' 0 0 400 30 14
+$script:AiTitle.ForeColor=[Drawing.Color]::FromArgb(108,178,255)
+$script:AiStatus=New-Label 'Loading installed apps...' 0 0 600 25 9
+$script:AiAppStatus=$script:AiStatus
+$script:AiAppSelect=New-Object System.Windows.Forms.ComboBox
+$script:AiAppSelect.DropDownStyle='DropDownList'
+$script:AiAppSelect.BackColor=[Drawing.Color]::FromArgb(35,42,54);$script:AiAppSelect.ForeColor=[Drawing.Color]::White
+$script:AiRemoveButton=New-Button 'Uninstall selected' 0 0 155
+$script:AiRemoveButton.Enabled=$false
+$aiBrowse=New-Button 'Browse MS AI apps' 0 0 160
+$script:AiHeader.Controls.AddRange([System.Windows.Forms.Control[]]@($script:AiTitle,$script:AiStatus,$script:AiAppSelect,$script:AiRemoveButton,$aiBrowse))
+$script:AiAppSelect.Add_SelectedIndexChanged({
+  $index=$script:AiAppSelect.SelectedIndex
+  $script:AiRemoveButton.Enabled=($index -ge 0 -and $index -lt $script:AiAppMatches.Count -and $script:AiAppMatches[$index].CanRemove -and -not $script:AiAppMatches[$index].Protected)
+})
+$script:AiRemoveButton.Add_Click({
+  $index=$script:AiAppSelect.SelectedIndex
+  if($index -ge 0 -and $index -lt $script:AiAppMatches.Count){Uninstall-SelectedApps -Apps @($script:AiAppMatches[$index])}
+})
+$aiBrowse.Add_Click({
+  $script:CatalogInstalledOnly=$false;$script:CatalogFavoritesOnly=$false;$script:CatalogUpdatesOnly=$false
+  $installedCatalogButton.Text='Show installed apps';$favoriteCatalogButton.Text='Favorites only'
+  $updatesOnlyButton.Text='Updates only';$script:CatalogSearch.Text=''
+  $script:CatalogCategory='Microsoft AI'
+  foreach($button in $script:CatalogCategoryButtons.Values){$button.BackColor=[Drawing.Color]::FromArgb(45,57,74)}
+  $script:CatalogCategoryButtons['Microsoft AI'].BackColor=[Drawing.Color]::FromArgb(37,99,170)
+  $tabs.SelectedTab=$installTab
+  Render-AppCatalog
+})
+
+$script:AiCards=New-Object System.Collections.ArrayList
+foreach($feature in @(
+  @{Title='Text and image generation';Description='Controls whether supported apps can use Windows AI models. Open Privacy & security, then Text and image generation if available.';Destination='ms-settings:privacy';Action='Open privacy settings'},
+  @{Title='Recall and snapshots';Description='On supported Copilot+ PCs, Recall can save snapshots of your activity. Open Privacy & security, then Recall & snapshots to review saving.';Destination='ms-settings:privacy';Action='Open privacy settings'},
+  @{Title='Click to Do';Description='Lets you take actions on text and images on screen on supported PCs. Open Privacy & security, then Click to Do to change it.';Destination='ms-settings:privacy';Action='Open privacy settings'},
+  @{Title='Windows Studio Effects';Description='Camera effects such as background blur and automatic framing can use power. Select a supported camera to review its effects.';Destination='ms-settings:camera';Action='Open camera settings'},
+  @{Title='Copilot key';Description='On supported keyboards, choose what the Copilot key opens in Windows personalization settings.';Destination='ms-settings:personalization-textinput-copilot-hardwarekey';Action='Open key settings'},
+  @{Title='Paint AI features';Description='Paint offers AI features on supported versions and devices. Open Paint to review the features available in the app.';Destination='mspaint.exe';Action='Open Paint'},
+  @{Title='Notepad AI';Description='Rewrite and Summarize may be available in Notepad. Open Notepad and use its Settings page to turn AI features off or on when supported.';Destination='notepad.exe';Action='Open Notepad'},
+  @{Title='Photos AI features';Description='Image Creator and Restyle Image are available on supported PCs. Open Photos to review its available editing features.';Destination='ms-photos:';Action='Open Photos'}
+)) {
+  $panel=New-Object System.Windows.Forms.Panel
+  $panel.BackColor=[Drawing.Color]::FromArgb(29,35,46);$panel.BorderStyle='FixedSingle'
+  $heading=New-Label $feature.Title 0 0 300 28 12
+  $heading.ForeColor=[Drawing.Color]::FromArgb(108,178,255)
+  $description=New-Label $feature.Description 0 0 300 60 9
+  $description.AutoEllipsis=$false
+  $action=New-Button $feature.Action 0 0 170
+  $action.Tag=$feature
+  $action.Add_Click({param($sender,$eventArgs) Open-WindowsFeaturePage $sender.Tag})
+  $panel.Controls.AddRange([System.Windows.Forms.Control[]]@($heading,$description,$action))
+  [void]$script:AiCards.Add(@{Panel=$panel;Heading=$heading;Description=$description;Action=$action})
+  [void]$script:AiFlow.Controls.Add($panel)
+}
+function Update-WindowsAiLayout {
+  if($script:UiZoomBusy -or $script:AiLayoutBusy -or -not $script:AiFlow -or -not $aiTab){return}
+  $scale=1.0;if($script:AppZoom){$scale=$script:AppZoom/100.0}
+  $width=$aiTab.ClientSize.Width
+  if($width -lt 120){return}
+  $script:AiLayoutBusy=$true
+  try {
+    $pad=[Math]::Max(8,[int](14*$scale));$gap=[Math]::Max(5,[int](8*$scale))
+    $logo=[int](44*$scale);$titleHeight=[int](29*$scale);$statusHeight=[int](25*$scale)
+    $script:AiLogo.Bounds=New-Object Drawing.Rectangle($pad,$pad,$logo,$logo)
+    $titleX=$pad+$logo+$gap
+    $script:AiTitle.Bounds=New-Object Drawing.Rectangle($titleX,$pad,([Math]::Max(50,$width-$titleX-$pad)),$titleHeight)
+    $script:AiStatus.Bounds=New-Object Drawing.Rectangle($titleX,($pad+$titleHeight),([Math]::Max(50,$width-$titleX-$pad)),$statusHeight)
+    $rowY=$pad+$logo+$gap
+    $selectWidth=[int](255*$scale);$removeWidth=[int](150*$scale);$browseWidth=[int](155*$scale);$buttonHeight=[int](34*$scale)
+    $available=[Math]::Max(40,$width-2*$pad)
+    $selectWidth=[Math]::Min($selectWidth,$available)
+    $script:AiAppSelect.Bounds=New-Object Drawing.Rectangle($pad,$rowY,$selectWidth,$buttonHeight)
+    if(($selectWidth+$removeWidth+$browseWidth+2*$gap) -le $available) {
+      $buttonX=$pad+$selectWidth+$gap
+      $script:AiRemoveButton.Bounds=New-Object Drawing.Rectangle($buttonX,$rowY,$removeWidth,$buttonHeight)
+      $aiBrowse.Bounds=New-Object Drawing.Rectangle(($buttonX+$removeWidth+$gap),$rowY,$browseWidth,$buttonHeight)
+      $headerHeight=$rowY+$buttonHeight+$pad
+    } else {
+      $buttonY=$rowY+$buttonHeight+$gap
+      $firstWidth=[Math]::Min($removeWidth,[Math]::Max(30,[int](($available-$gap)/2)))
+      $secondWidth=[Math]::Min($browseWidth,[Math]::Max(30,($available-$firstWidth-$gap)))
+      $script:AiRemoveButton.Bounds=New-Object Drawing.Rectangle($pad,$buttonY,$firstWidth,$buttonHeight)
+      $aiBrowse.Bounds=New-Object Drawing.Rectangle(($pad+$firstWidth+$gap),$buttonY,$secondWidth,$buttonHeight)
+      $headerHeight=$buttonY+$buttonHeight+$pad
+    }
+    if($script:AiHeader.Height -ne $headerHeight){$script:AiHeader.Height=$headerHeight}
+    $script:AiFlow.Padding=New-Object System.Windows.Forms.Padding($pad)
+    $flowWidth=[Math]::Max(60,($script:AiFlow.ClientSize.Width-2*$pad-24))
+    $columns=1;if($flowWidth -ge (2*330*$scale+2*$gap)){$columns=2}
+    $cardWidth=[Math]::Max(50,[int][Math]::Floor(($flowWidth-$columns*2*$gap)/[double]$columns))
+    $cardHeight=[Math]::Max(125,[int](154*$scale))
+    foreach($card in $script:AiCards) {
+      $card.Panel.Margin=New-Object System.Windows.Forms.Padding($gap)
+      $card.Panel.Size=New-Object Drawing.Size($cardWidth,$cardHeight)
+      $inner=[Math]::Max(20,$cardWidth-2*$pad)
+      $card.Heading.Bounds=New-Object Drawing.Rectangle($pad,$pad,$inner,([int](27*$scale)))
+      $actionHeight=[Math]::Max(25,[int](32*$scale))
+      $actionY=$cardHeight-$pad-$actionHeight
+      $descriptionY=$pad+[int](30*$scale)
+      $card.Description.Bounds=New-Object Drawing.Rectangle($pad,$descriptionY,$inner,([Math]::Max(20,$actionY-$descriptionY-$gap)))
+      $card.Action.Bounds=New-Object Drawing.Rectangle($pad,$actionY,([Math]::Min($inner,[int](200*$scale))),$actionHeight)
+    }
+  } finally {$script:AiLayoutBusy=$false}
+}
+$aiTab.Add_SizeChanged({Update-WindowsAiLayout})
+$script:AiFlow.Add_SizeChanged({Update-WindowsAiLayout})
+$tabs.Add_SelectedIndexChanged({if($tabs.SelectedTab -eq $aiTab){Update-WindowsAiLayout;Update-WindowsAiInventory}})
+Update-WindowsAiLayout
 
 $footer=New-Object System.Windows.Forms.Panel
 $footer.Dock='Bottom';$footer.Height=54;$footer.BackColor=[System.Drawing.Color]::FromArgb(29,35,46)
