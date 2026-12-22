@@ -1280,6 +1280,12 @@ function Invoke-DesktopUninstaller([object]$App) {
   if(-not (Test-Path -LiteralPath $exe)) { throw 'The registered uninstaller could not be found.' }
   return (Start-Process -FilePath $exe -ArgumentList $arguments -Wait -PassThru)
 }
+function New-AppUninstallWorker {
+  $uninstallerDefinition=(Get-Command Invoke-DesktopUninstaller -CommandType Function).Definition
+  $workerSource="param([string]`$Json)`nfunction Invoke-DesktopUninstaller {`n$uninstallerDefinition`n}`n`$apps=ConvertFrom-Json -InputObject `$Json;`$removed=0;`$failed=0;`$restart=`$false;foreach(`$app in `$apps){try{if(`$app.Type -eq 'Store app'){Remove-AppxPackage -Package `$app.PackageFullName -ErrorAction Stop;`$removed++}else{`$process=Invoke-DesktopUninstaller `$app;if(`$process.ExitCode -eq 0 -or `$process.ExitCode -eq 3010){`$removed++;if(`$process.ExitCode -eq 3010){`$restart=`$true}}else{`$failed++}}}catch{`$failed++}};[pscustomobject]@{Removed=`$removed;Failed=`$failed;RestartRequired=`$restart}"
+  return [scriptblock]::Create($workerSource)
+}
+
 function Uninstall-SelectedApps {
   $selected=@($script:AppList.CheckedItems | ForEach-Object {$_.Tag})
   if($selected.Count -eq 0) { Show-Notice 'Check one or more removable apps first.'; return }
@@ -1293,9 +1299,7 @@ function Uninstall-SelectedApps {
   if($protected.Count -gt 0) { $message+=[Environment]::NewLine+[Environment]::NewLine+('{0} protected item(s), including Edge or Windows components, will be skipped.' -f $protected.Count) }
   if(-not (Confirm-Action 'Confirm app removal' $message 'App removal cannot be undone with System Restore. Reinstall the app with its publisher or package manager.')) { return }
   $before=Get-SystemSummary
-  $uninstallerDefinition=(Get-Command Invoke-DesktopUninstaller -CommandType Function).Definition
-$workerSource="param([string]`$Json)`nfunction Invoke-DesktopUninstaller([object]`$App) {`n$uninstallerDefinition`n}`n`$apps=@(`$Json | ConvertFrom-Json);`$removed=0;`$failed=0;`$restart=`$false;foreach(`$app in `$apps){try{if(`$app.Type -eq 'Store app'){Remove-AppxPackage -Package `$app.PackageFullName -ErrorAction Stop;`$removed++}else{`$process=Invoke-DesktopUninstaller `$app;if(`$process.ExitCode -eq 0 -or `$process.ExitCode -eq 3010){`$removed++;if(`$process.ExitCode -eq 3010){`$restart=`$true}}else{`$failed++}}}catch{`$failed++}};[pscustomobject]@{Removed=`$removed;Failed=`$failed;RestartRequired=`$restart}"
-  $worker=[scriptblock]::Create($workerSource)
+  $worker=New-AppUninstallWorker
   $script:PendingAppComparison=@{Before=$before;Protected=$protected.Count}
   $json=ConvertTo-Json -InputObject @($removable) -Depth 6 -Compress
   Start-UiBackgroundTask -Name 'uninstall' -ScriptBlock $worker -Arguments @($json)
