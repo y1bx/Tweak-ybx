@@ -38,6 +38,8 @@ if(-not $isAdministrator) {
 $script:StateDir = Join-Path $env:LOCALAPPDATA 'Tweak-ybx'
 $script:BackupFile = Join-Path $script:StateDir 'settings-backup.json'
 $script:StartupBackupFile = Join-Path $script:StateDir 'disabled-startup.json'
+$script:FavoriteAppsFile = Join-Path $script:StateDir 'favorite-apps.json'
+$script:ChangeHistoryFile = Join-Path $script:StateDir 'change-history.json'
 $script:Items = @(
   @{Key='Transparency'; Name='Disable transparency'; Description='Turns off transparent surfaces in Windows. Small visual change with little impact.'},
   @{Key='Animations'; Name='Disable window animations'; Description='Turns off window minimize and maximize animation. The interface feels more immediate.'},
@@ -192,23 +194,73 @@ function New-Button([string]$Text,[int]$X,[int]$Y,[int]$Width=190) {
 function Show-Notice([string]$Message,[string]$Title='Tweak ybx',[System.Windows.Forms.MessageBoxIcon]$Icon='Information') {
   [void][System.Windows.Forms.MessageBox]::Show($Message,$Title,[System.Windows.Forms.MessageBoxButtons]::OK,$Icon)
 }
-function Confirm-Action([string]$Title,[string]$Description) {
-  $message=$Description+[Environment]::NewLine+[Environment]::NewLine+'Do you agree to continue?'
-  $answer=[System.Windows.Forms.MessageBox]::Show($message,$Title,[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Question,[System.Windows.Forms.MessageBoxDefaultButton]::Button2)
-  return ($answer -eq [System.Windows.Forms.DialogResult]::Yes)
-}
 function Open-SettingsAfterConfirm([string]$Title,[string]$Description,[string]$Uri,[string]$Status) {
   if(-not (Confirm-Action $Title $Description)) { Set-Status 'Canceled. No settings page was opened.'; return }
   Start-Process $Uri
   Set-Status $Status
 }
-function Confirm-Action([string]$Title,[string]$Description) {
-  $message=$Description+[Environment]::NewLine+[Environment]::NewLine+'Do you agree to continue?'
-  $answer=[System.Windows.Forms.MessageBox]::Show($message,$Title,[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Question,[System.Windows.Forms.MessageBoxDefaultButton]::Button2)
-  return ($answer -eq [System.Windows.Forms.DialogResult]::Yes)
+function Confirm-Action([string]$Title,[string]$Description,[string]$Undo='No automatic rollback is available unless the details above describe a saved backup or restore option.') {
+  $preview=New-Object System.Windows.Forms.Form
+  $preview.Text='Review before continuing';$preview.StartPosition='CenterParent';$preview.FormBorderStyle='FixedDialog';$preview.MaximizeBox=$false;$preview.MinimizeBox=$false;$preview.ShowInTaskbar=$false;$preview.ClientSize=New-Object System.Drawing.Size(560,390);$preview.BackColor=[System.Drawing.Color]::FromArgb(23,28,37);$preview.ForeColor=[System.Drawing.Color]::White
+  $titleLabel=New-Label $Title 18 16 520 32 14;$titleLabel.ForeColor=[System.Drawing.Color]::FromArgb(108,178,255);$preview.Controls.Add($titleLabel)
+  $scopeLabel=New-Label 'Review the expected change and its scope:' 18 54 520 24 9;$preview.Controls.Add($scopeLabel)
+  $details=New-Object System.Windows.Forms.TextBox;$details.Location=New-Object System.Drawing.Point(18,82);$details.Size=New-Object System.Drawing.Size(524,220);$details.Multiline=$true;$details.ReadOnly=$true;$details.ScrollBars='Vertical';$details.WordWrap=$true;$details.BackColor=[System.Drawing.Color]::FromArgb(29,35,46);$details.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242);$details.BorderStyle='FixedSingle';$details.Font=New-Object System.Drawing.Font('Segoe UI',9);$details.Text=$Description;$preview.Controls.Add($details)
+  $undoLabel=New-Label ('Reversal: '+$Undo) 18 312 524 42 9;$undoLabel.ForeColor=[System.Drawing.Color]::FromArgb(188,199,214);$preview.Controls.Add($undoLabel)
+  $continue=New-Button 'Continue' 334 350 100;$continue.DialogResult=[System.Windows.Forms.DialogResult]::Yes;$cancel=New-Button 'Cancel' 442 350 100;$cancel.DialogResult=[System.Windows.Forms.DialogResult]::No
+  $preview.Controls.AddRange([System.Windows.Forms.Control[]]@($continue,$cancel));$preview.AcceptButton=$continue;$preview.CancelButton=$cancel
+  $owner=$null;if($script:Form -and -not $script:Form.IsDisposed){$owner=$script:Form}
+  try {if($owner){return ($preview.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::Yes)};return ($preview.ShowDialog() -eq [System.Windows.Forms.DialogResult]::Yes)} finally {$preview.Dispose()}
 }
 function Set-Status([string]$Message) {
   if($script:StatusLabel) { $script:StatusLabel.Text=$Message }
+}
+function Add-ChangeHistory([string]$Name,[string]$Result,[bool]$RestartRequired,[string]$Details) {
+  try {
+    New-Item -ItemType Directory -Path $script:StateDir -Force | Out-Null
+    $records=@();if(Test-Path -LiteralPath $script:ChangeHistoryFile){try{$records=@(Get-Content -LiteralPath $script:ChangeHistoryFile -Raw | ConvertFrom-Json -ErrorAction Stop)}catch{$records=@()}}
+    $records=@(@{Name=$Name;Time=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss');Result=$Result;RestartRequired=$RestartRequired;Details=$Details})+@($records | Select-Object -First 99)
+    ConvertTo-Json -InputObject @($records) -Depth 5 | Set-Content -LiteralPath $script:ChangeHistoryFile -Encoding UTF8
+    if($script:HistoryList -and -not $script:HistoryList.IsDisposed){Refresh-ChangeHistory}
+  } catch {Set-Status ('Could not save the local change history: '+$_.Exception.Message)}
+}
+function Refresh-ChangeHistory {
+  if(-not $script:HistoryList -or $script:HistoryList.IsDisposed){return}
+  $script:HistoryList.BeginUpdate();$script:HistoryList.Items.Clear()
+  if(Test-Path -LiteralPath $script:ChangeHistoryFile){try{$records=@(Get-Content -LiteralPath $script:ChangeHistoryFile -Raw | ConvertFrom-Json -ErrorAction Stop)}catch{$records=@()}}else{$records=@()}
+  foreach($record in $records){$row=New-Object System.Windows.Forms.ListViewItem([string]$record.Name);[void]$row.SubItems.Add([string]$record.Time);[void]$row.SubItems.Add([string]$record.Result);[void]$row.SubItems.Add($(if([bool]$record.RestartRequired){'Restart or sign out'}else{'No'}));$row.ToolTipText=[string]$record.Details;[void]$script:HistoryList.Items.Add($row)}
+  $script:HistoryList.EndUpdate()
+  if($script:HistoryCountLabel){$script:HistoryCountLabel.Text=('{0} recent entries. Stored on this PC only.' -f $records.Count)}
+}
+function Format-ByteCount([long]$Bytes) {
+  if($Bytes -ge 1GB){return ('{0:N2} GB' -f ($Bytes/1GB))};if($Bytes -ge 1MB){return ('{0:N1} MB' -f ($Bytes/1MB))};if($Bytes -ge 1KB){return ('{0:N1} KB' -f ($Bytes/1KB))};return ('{0} bytes' -f $Bytes)
+}
+function Test-CatalogAppInstalled([string]$Name) {
+  $needle=($Name -replace '[^A-Za-z0-9]','').ToLowerInvariant();if(-not $needle){return $false}
+  if($script:CatalogInstalledNames.ContainsKey($needle)){return $true}
+  if($needle.Length -lt 4){return $false}
+  foreach($installedName in $script:CatalogInstalledNames.Keys){$candidate=[string]$installedName;if($candidate.Length -ge 4 -and ($candidate.Contains($needle) -or $needle.Contains($candidate))){return $true}}
+  return $false
+}
+function Get-ActivityName([string]$Name) {
+  switch($Name){
+    'apps'{'installed app inventory'}'startup'{'startup inventory'}'dashboard'{'device overview'}'drivers'{'NVIDIA driver scan'}'temp-scan'{'temporary-file scan'}'temp-clean'{'temporary-file cleanup'}'shader-clean'{'shader-cache cleanup'}'restore-point'{'restore-point creation'}'tweak-restore-point'{'tweak safety checkpoint'}'driver-prepare'{'driver safety checkpoint'}'driver-remove'{'NVIDIA driver cleanup'}'mpo-restore-point'{'display safety checkpoint'}'ultimate-restore-point'{'power-plan safety checkpoint'}'uninstall'{'app removal'}'catalog-updates'{'WinGet update scan'}'package-install'{'package installation'}'package-upgrade'{'package update'}'package-uninstall'{'package removal'}'package-upgradeall'{'all-package update'}default{$Name -replace '-',' '}
+  }
+}
+function Set-ExecutionActivity([string]$Name,[switch]$Complete,[string]$Result='Completed') {
+  if(-not $script:ActivityStarted){$script:ActivityStarted=@{}}
+  if($Complete){
+    $started=Get-Date;if($script:ActivityStarted.ContainsKey($Name)){$started=$script:ActivityStarted[$Name];$script:ActivityStarted.Remove($Name)}
+    $elapsed=[Math]::Max(0,[int]((Get-Date)-$started).TotalSeconds);$script:LastActivityText=('{0} {1} - {2}s' -f $Result,(Get-ActivityName $Name),$elapsed)
+  } elseif(-not $script:ActivityStarted.ContainsKey($Name)){$script:ActivityStarted[$Name]=Get-Date}
+  Update-ExecutionActivityDisplay
+}
+function Update-ExecutionActivityDisplay {
+  if(-not $script:ExecutionLabel){return}
+  if($script:BackgroundJobs.Count -gt 0){
+    $names=@($script:BackgroundJobs.Keys | ForEach-Object {$_});$longest=0
+    foreach($name in $names){if($script:ActivityStarted.ContainsKey($name)){$longest=[Math]::Max($longest,[int]((Get-Date)-$script:ActivityStarted[$name]).TotalSeconds)}}
+    $friendlyNames=@($names | ForEach-Object {Get-ActivityName $_});$script:ExecutionLabel.Text=('Working: {0} - {1}s' -f ($friendlyNames -join ', '),$longest);if($script:ExecutionProgress){$script:ExecutionProgress.Visible=$true}
+  } else {$script:ExecutionLabel.Text=[string]$script:LastActivityText;if($script:ExecutionProgress){$script:ExecutionProgress.Visible=$false}}
 }
 function Is-Admin {
   $id=[Security.Principal.WindowsIdentity]::GetCurrent()
@@ -306,9 +358,11 @@ function Restore-GamingSetup {
     }
     Remove-Item -LiteralPath $script:GamingSetupBackupFile -Force
     Set-Status 'Gaming and privacy settings restored to their saved values.'
+    Add-ChangeHistory 'Restore gaming and privacy setup' 'Completed' $true 'Restored the five saved gaming and privacy values. Sign out, restart, or restart affected games if Windows asks.'
     Show-Notice 'The five gaming and privacy settings were restored to their saved values.'
   } catch {
     Set-Status 'Could not restore every gaming and privacy setting.'
+    Add-ChangeHistory 'Restore gaming and privacy setup' 'Failed' $false $_.Exception.Message
     Show-Notice $_.Exception.Message 'Restore error' 'Error'
   }
 }
@@ -317,7 +371,7 @@ function Apply-Tweaks([string[]]$Keys) {
   $labels=@($script:Items | Where-Object {$Keys -contains $_.Key} | ForEach-Object {"- $($_.Name): $($_.Description)"})
   $newline=[Environment]::NewLine
   $confirmation='This applies '+$Keys.Count+' selected tweak(s):'+$newline+$newline+($labels -join $newline)+$newline+$newline+'Your changeable settings and power plan will be backed up. A Windows restore point is attempted first.'
-  if(-not $ApplyOnStart -and -not (Confirm-Action 'Apply selected tweaks' $confirmation)) { return }
+  if(-not $ApplyOnStart -and -not (Confirm-Action 'Apply selected tweaks' $confirmation 'Use Recovery > Restore saved settings to restore backed-up registry values and the previous power plan. Some changes may need sign-out or restart.')) { return }
   if(-not (Is-Admin)) { Relaunch-Admin ('-ApplyOnStart "{0}"' -f ($Keys -join ',')); return }
   if(-not $ApplyOnStart) {
     $script:PendingTweaks=@($Keys)
@@ -346,9 +400,13 @@ function Complete-ApplyTweaks([string[]]$Keys) {
     }
     if($Keys -contains 'PowerPlan') { & powercfg.exe /setactive SCHEME_MIN 2>$null | Out-Null }
     Set-Status 'Selected tweaks applied.'
+    $names=@($script:Items | Where-Object {$Keys -contains $_.Key} | ForEach-Object {$_.Name})
+    $restartRequired=[bool](@($Keys | Where-Object {$_ -in @('WindowedGameOptimizations','DeliveryOptimization','GameCapture','GameMode','SystemAIModels','VisualEffects','Widgets','PowerPlan','DarkTheme','FileExtensions','HiddenFiles','CenterTaskbar','LongPaths','DisableLockScreen','LogonAcrylic','VerboseLogon','S3Sleep','StartRecommendations','TaskbarSearch','TaskView','MPO')}).Count -gt 0)
+    Add-ChangeHistory 'Apply selected tweaks' 'Completed' $restartRequired ($names -join '; ')
     Show-Notice 'The selected tweaks were applied. Some visual changes may need sign-out or restart to fully appear.'
   } catch {
     Set-Status 'An error occurred while applying tweaks.'
+    Add-ChangeHistory 'Apply selected tweaks' 'Failed' $false $_.Exception.Message
     Show-Notice $_.Exception.Message 'Tweak error' 'Error'
   }
 }
@@ -381,8 +439,9 @@ function Apply-MpoSetting([string]$Mode,[switch]$SkipPreparation) {
       Set-ItemProperty -Path $gd -Name DisableOverlays -Type DWord -Value 1
     }
     Set-Status ('MPO mode set to '+$Mode+'. Restart Windows to complete the change.')
+    Add-ChangeHistory ('MPO display mode: '+$Mode) 'Completed' $true 'Changed Windows display composition settings. Restart Windows to complete the change.'
     Show-Notice 'MPO mode updated. Restart Windows to complete the display change.'
-  } catch { Show-Notice $_.Exception.Message 'MPO setting error' 'Error' }
+  } catch { Add-ChangeHistory ('MPO display mode: '+$Mode) 'Failed' $false $_.Exception.Message;Show-Notice $_.Exception.Message 'MPO setting error' 'Error' }
 }
 function Get-UltimatePlanFile { Join-Path $script:StateDir 'ultimate-performance-guid.txt' }
 function Enable-UltimatePlan([switch]$SkipPreparation) {
@@ -406,8 +465,9 @@ function Enable-UltimatePlan([switch]$SkipPreparation) {
     & powercfg.exe /setactive $id
     if($LASTEXITCODE -ne 0) { throw 'Windows could not activate the Ultimate Performance plan.' }
     Set-Status 'Ultimate Performance plan enabled.'
+    Add-ChangeHistory 'Enable Ultimate Performance plan' 'Completed' $false 'Created or activated the Tweak ybx power plan. Increased power use, heat, and fan noise are possible.'
     Show-Notice 'Ultimate Performance is active. Expect increased power use and heat; switch back or remove it from this tab.'
-  } catch { Show-Notice $_.Exception.Message 'Power plan error' 'Error' }
+  } catch { Add-ChangeHistory 'Enable Ultimate Performance plan' 'Failed' $false $_.Exception.Message;Show-Notice $_.Exception.Message 'Power plan error' 'Error' }
 }
 function Remove-UltimatePlan {
   $planFile=Get-UltimatePlanFile
@@ -431,8 +491,9 @@ function Remove-UltimatePlan {
     if($LASTEXITCODE -ne 0) { throw 'Windows could not remove the recorded Ultimate Performance plan.' }
     Remove-Item -LiteralPath $planFile -Force
     Set-Status 'Ultimate Performance plan removed.'
+    Add-ChangeHistory 'Remove Ultimate Performance plan' 'Completed' $false 'Removed only the recorded Tweak ybx plan and switched to the saved plan or Balanced first if it was active.'
     Show-Notice 'The Ultimate Performance plan created by Tweak ybx was removed.'
-  } catch { Show-Notice $_.Exception.Message 'Power plan error' 'Error' }
+  } catch { Add-ChangeHistory 'Remove Ultimate Performance plan' 'Failed' $false $_.Exception.Message;Show-Notice $_.Exception.Message 'Power plan error' 'Error' }
 }
 function Restore-SavedSettings {
   if(-not (Test-Path -LiteralPath $script:BackupFile)) { Show-Notice 'No saved settings backup was found.'; return }
@@ -452,20 +513,34 @@ function Restore-SavedSettings {
     if($data.PowerScheme) { & powercfg.exe /setactive $data.PowerScheme | Out-Null }
     Remove-Item -LiteralPath $script:BackupFile -Force
     Set-Status 'Saved settings restored.'
+    Add-ChangeHistory 'Restore saved settings' 'Completed' $true 'Restored the registry values and power plan saved by Tweak ybx.'
     Show-Notice 'The saved settings were restored.'
   } catch {
     Set-Status 'Could not restore every saved setting.'
+    Add-ChangeHistory 'Restore saved settings' 'Failed' $false $_.Exception.Message
     Show-Notice $_.Exception.Message 'Restore error' 'Error'
   }
 }
+function Scan-TempFolders {
+  $folders=@($env:TEMP,(Join-Path $env:WINDIR 'Temp')) | Select-Object -Unique
+  $worker={param([string]$FoldersJson)$results=@();$totalFiles=0L;$totalBytes=0L;foreach($folder in @($FoldersJson|ConvertFrom-Json)){if(-not (Test-Path -LiteralPath $folder)){continue};$fileCount=0L;$bytes=0L;Get-ChildItem -LiteralPath $folder -File -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object {$fileCount++;$bytes+=[long]$_.Length};$totalFiles+=$fileCount;$totalBytes+=$bytes;$results+=@([pscustomobject]@{Path=[string]$folder;Files=[long]$fileCount;Bytes=$bytes})};[pscustomobject]@{Folders=@($results);TotalFiles=$totalFiles;TotalBytes=$totalBytes;ScannedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss')}}
+  $foldersJson=ConvertTo-Json -InputObject @($folders) -Compress
+  $script:TempPreview=$null
+  if($script:TempScanButton){$script:TempScanButton.Enabled=$false}
+  Start-UiBackgroundTask -Name 'temp-scan' -ScriptBlock $worker -Arguments @($foldersJson)
+  Set-Status 'Estimating temporary-file counts and sizes in the background...'
+}
 function Clean-Temp {
-  $message='Deletes files in your account %TEMP% folder and the Windows Temp folder. Open files are skipped. Deleted files cannot be restored.'+[Environment]::NewLine+[Environment]::NewLine+'Continue?'
-  $answer=[System.Windows.Forms.MessageBox]::Show($message,'Clean temporary files',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2)
-  if($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+  if(-not $script:TempPreview){Show-Notice 'Run Scan temporary files first so you can review the estimated counts and sizes.' 'Scan required' 'Warning';return}
+  $folders=@($script:TempPreview.Folders | ForEach-Object {$_.Path})
+  $summary='Estimated files: {0}; estimated size: {1}; scan time: {2}.' -f $script:TempPreview.TotalFiles,(Format-ByteCount ([long]$script:TempPreview.TotalBytes)),$script:TempPreview.ScannedAt
+  $preview=$summary+[Environment]::NewLine+[Environment]::NewLine+'Folders checked:'+[Environment]::NewLine+(@($script:TempPreview.Folders | ForEach-Object {'{0} - {1} files, {2}' -f $_.Path,$_.Files,(Format-ByteCount ([long]$_.Bytes))}) -join [Environment]::NewLine)+[Environment]::NewLine+[Environment]::NewLine+'This deletes temporary items that are still present in the current user Temp and Windows Temp folders. Files in use or protected by Windows are skipped. Deleted data cannot be restored.'
+  if(-not (Confirm-Action 'Review temporary-file cleanup' $preview 'Deleted temporary files cannot be restored. Run another scan afterward to check the remaining size.')){return}
   $worker={param([string]$FoldersJson)$folders=@($FoldersJson|ConvertFrom-Json);$removed=0;foreach($folder in $folders){if(Test-Path -LiteralPath $folder){foreach($item in (Get-ChildItem -LiteralPath $folder -Force -ErrorAction SilentlyContinue)){try{Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop;$removed++}catch{}}}};[pscustomobject]@{Removed=$removed}}
-  $foldersJson=ConvertTo-Json -InputObject @($env:TEMP,(Join-Path $env:WINDIR 'Temp')) -Compress
+  $foldersJson=ConvertTo-Json -InputObject @($folders) -Compress
+  $script:TempPreview=$null
   Start-UiBackgroundTask -Name 'temp-clean' -ScriptBlock $worker -Arguments @($foldersJson)
-  Set-Status 'Cleaning temporary folders in the background...'
+  Set-Status 'Cleaning the reviewed temporary folders in the background...'
 }
 function Clear-ShaderCache {
   $cachePath=Join-Path $env:LOCALAPPDATA 'D3DSCache'
@@ -641,6 +716,7 @@ function Disable-SelectedStartup {
   $script:StartupBefore.Text=('Before: {0} enabled at sign-in' -f $before)
   $script:StartupAfter.Text=('After:  {0} enabled | {1} disabled' -f $after,$done)
   Set-Status ('Startup changes complete. Disabled: {0}.' -f $done)
+  Add-ChangeHistory 'Disable startup items' 'Completed' $false ('Disabled {0} selected startup item(s) for this Windows account.' -f $done)
 }
 function Restore-SelectedStartup {
   $selected=@($script:StartupList.CheckedItems | ForEach-Object {$_.Tag} | Where-Object {-not $_.Enabled})
@@ -669,6 +745,7 @@ function Restore-SelectedStartup {
   $script:StartupBefore.Text=('Before: {0} enabled at sign-in' -f $before)
   $script:StartupAfter.Text=('After:  {0} enabled | {1} restored' -f $after,$restored)
   Set-Status ('Startup restore complete. Restored: {0}.' -f $restored)
+  Add-ChangeHistory 'Restore startup items' 'Completed' $false ('Restored {0} startup item(s) for this Windows account.' -f $restored)
 }
 
 function Get-InstalledApps {
@@ -848,13 +925,13 @@ function Render-AppCatalog {
   $script:CatalogGrid.SuspendLayout()
   foreach($control in @($script:CatalogContent.Controls)){if($control.Image){$control.Image.Dispose()};$control.Dispose()}
   $script:LoadedIcons=@{}
-  $query=$script:CatalogSearch.Text.Trim();$installedNames=@()
-  if($script:CatalogInstalledOnly){try{$installedNames=@(Get-InstalledApps | ForEach-Object {$_.Name})}catch{}}
+  $query=$script:CatalogSearch.Text.Trim()
   $visible=@($script:Catalog | Where-Object {
     $categoryProperty=$_.PSObject.Properties['Category']
+    $installed=Test-CatalogAppInstalled ([string]$_.Name);$favorite=$script:FavoriteKeys.ContainsKey([string]$_.Key);$hasUpdate=$script:CatalogUpdateIds.ContainsKey([string]$_.Winget)
     ($script:CatalogCategory -eq 'All' -or ($categoryProperty -and $categoryProperty.Value -eq $script:CatalogCategory)) -and
     (-not $query -or (Test-CatalogSearchMatch -Value ([string]$_.Name) -Query $query) -or (Test-CatalogSearchMatch -Value ([string]$_.Description) -Query $query) -or (Test-CatalogSearchMatch -Value ([string]$_.Winget) -Query $query)) -and
-    (-not $script:CatalogInstalledOnly -or $installedNames -contains $_.Name)
+    (-not $script:CatalogInstalledOnly -or $installed) -and (-not $script:CatalogFavoritesOnly -or $favorite) -and (-not $script:CatalogUpdatesOnly -or $hasUpdate)
   })
   if($script:CatalogHScroll){$script:CatalogHScroll.Value=0};if($script:CatalogVScroll){$script:CatalogVScroll.Value=0}
   $scale=$script:CatalogZoom*$script:AppZoom/10000.0
@@ -862,17 +939,24 @@ function Render-AppCatalog {
   $iconSize=[Math]::Max(16,[int][Math]::Round(24*$scale))
   $tileFontSize=[Math]::Max(7,[Math]::Round(9*$scale,1))
   foreach($app in $visible) {
-    $tile=New-Button $app.Name 0 0 136
+    $displayName=[string]$app.Name;if($script:FavoriteKeys.ContainsKey([string]$app.Key)){$displayName='* '+$displayName}
+    $tile=New-Button $displayName 0 0 136
     $tile.Size=New-Object System.Drawing.Size(136,$tileHeight);$tile.Font=New-Object System.Drawing.Font('Segoe UI',[single]$tileFontSize);$tile.AutoEllipsis=$true;$tile.TextImageRelation=[System.Windows.Forms.TextImageRelation]::ImageBeforeText;$tile.ImageAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.TextAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$tile.Padding=New-Object System.Windows.Forms.Padding(6,2,3,2);$tile.Tag=$app;$tile.Image=New-AppPlaceholder $app.Name $iconSize
     $tile.Add_MouseWheel({param($sender,$eventArgs)Invoke-CatalogWheel $sender $eventArgs})
     if($script:CatalogSelected.ContainsKey($app.Key)){$tile.BackColor=[Drawing.Color]::FromArgb(44,91,150)}
   $tooltip=[string]$app.Description;if($tooltip.Length -gt 180){$tooltip=$tooltip.Substring(0,177)+'...'};if($app.Foss){$tooltip+=' (Free and open source software.)'}
     if($tooltip){$script:CatalogTips.SetToolTip($tile,$tooltip)}
+    $menu=New-Object System.Windows.Forms.ContextMenuStrip;$favoriteMenuItem=New-Object System.Windows.Forms.ToolStripMenuItem
+    if($script:FavoriteKeys.ContainsKey([string]$app.Key)){$favoriteMenuItem.Text='Remove from favorites'}else{$favoriteMenuItem.Text='Add to favorites'}
+    $favoriteMenuItem.Tag=$app
+    $favoriteMenuItem.Add_Click({param($sender,$eventArgs)$favoriteApp=$sender.Tag;$key=[string]$favoriteApp.Key;if($script:FavoriteKeys.ContainsKey($key)){$script:FavoriteKeys.Remove($key)}else{$script:FavoriteKeys[$key]=$true};try{New-Item -ItemType Directory -Path $script:StateDir -Force|Out-Null;ConvertTo-Json -InputObject @($script:FavoriteKeys.Keys) -Depth 3|Set-Content -LiteralPath $script:FavoriteAppsFile -Encoding UTF8}catch{Set-Status ('Could not save favorites: '+$_.Exception.Message)};Render-AppCatalog})
+    [void]$menu.Items.Add($favoriteMenuItem);$tile.ContextMenuStrip=$menu
     $tile.Add_Click({
       param($sender,$eventArgs)
       $selectedApp=$sender.Tag
       if($script:CatalogSelected.ContainsKey($selectedApp.Key)){$script:CatalogSelected.Remove($selectedApp.Key)|Out-Null;$sender.BackColor=[Drawing.Color]::FromArgb(45,57,74)}
       else{$script:CatalogSelected[$selectedApp.Key]=$selectedApp;$sender.BackColor=[Drawing.Color]::FromArgb(44,91,150)}
+      if($script:CatalogDetailsLabel){$description=[string]$selectedApp.Description;if(-not $description){$description='No description is available for this app.'};$script:CatalogDetailsLabel.Text=([string]$selectedApp.Name+': '+$description)}
       Refresh-CatalogSelectionCount
     })
     [void]$script:CatalogContent.Controls.Add($tile)
@@ -880,7 +964,7 @@ function Render-AppCatalog {
   Set-CatalogGridLayout
   $script:CatalogGrid.ResumeLayout()
   Load-VisibleCatalogIcons
-  if($script:CatalogResultsLabel){$script:CatalogResultsLabel.Text=('{0} applications shown | {1} in catalog' -f $visible.Count,$script:Catalog.Count)}
+  if($script:CatalogResultsLabel){$suffix='';if($script:CatalogUpdatesScanned){$suffix=' | WinGet updates: '+$script:CatalogUpdateIds.Count};$script:CatalogResultsLabel.Text=('{0} applications shown | {1} in catalog{2}' -f $visible.Count,$script:Catalog.Count,$suffix)}
   Refresh-CatalogSelectionCount
 }
 function Get-CatalogPackageId($App,[string]$Manager) {
@@ -894,32 +978,34 @@ function Start-CatalogPackageJob([string]$Action,[object[]]$Apps,[string]$Manage
   if(-not (Get-Command $command -ErrorAction SilentlyContinue)){Show-Notice ($command+' is not installed or is unavailable. Install the package manager first, then try again.') 'Package manager unavailable' 'Warning';return}
   $supported=@();$unsupported=0
   if($Action -ne 'UpgradeAll') {foreach($app in $Apps){$id=Get-CatalogPackageId $app $Manager;if($id -and $Action -eq 'Uninstall' -and ($id -match '^(Microsoft\.Edge|Microsoft\.EdgeWebView2Runtime|Microsoft\.WindowsStore|Microsoft\.DesktopAppInstaller|Microsoft\.VCLibs|Microsoft\.DotNet|Microsoft\.WindowsAppRuntime)' -or $id -match '^(vcredist|dotnet)')){$unsupported++;continue};if($id){$supported+=@{Name=[string]$app.Name;Id=$id}}else{$unsupported++}}}
-  if($Action -ne 'UpgradeAll' -and $supported.Count -eq 0){if($Action -eq 'Uninstall' -and $unsupported){Show-Notice 'Selected Windows components such as Edge and system runtimes are protected, or have no package ID for the chosen manager.';return};Show-Notice ('None of the selected applications have a '+$Manager+' package ID. Switch package manager or use the publisher website.');return}
-  $labels=@($supported | Select-Object -First 12 | ForEach-Object {"$($_.Name) [$($_.Id)]"})
-  if($supported.Count -gt $labels.Count){$labels+=('...and {0} more' -f ($supported.Count-$labels.Count))}
+  if($Action -ne 'UpgradeAll' -and $supported.Count -eq 0){Show-Notice ('None of the selected applications have a '+$Manager+' package ID. Switch package manager or use the publisher website.');return}
   $actionName=switch($Action){'Install'{'Install or upgrade selected apps'}'Upgrade'{'Upgrade selected apps'}'Uninstall'{'Uninstall selected apps'}'UpgradeAll'{'Upgrade all packages'}}
-  $details=switch($Action){
-    'Install'{'Installs selected applications, or upgrades them if already installed.'}
-    'Upgrade'{'Asks the selected package manager to upgrade only these applications. Apps without an available update may be skipped.'}
-    'Uninstall'{'Removes selected packages through the package manager. This can delete app data and cannot be undone with System Restore.'}
-    'UpgradeAll'{'Upgrades every package the selected package manager can detect, including apps not listed in this catalog. Review the package manager output.'}
-  }
+  $details=switch($Action){'Install'{'Installs selected applications, or upgrades them if already installed.'}'Upgrade'{'Checks and installs available updates for the selected packages.'}'Uninstall'{'Removes selected packages. App data may be removed, and this cannot be undone with System Restore.'}'UpgradeAll'{'Upgrades every package the selected package manager detects, including apps not listed in this catalog.'}}
+  $labels=@($supported | Select-Object -First 16 | ForEach-Object {"$($_.Name) [$($_.Id)]"});if($supported.Count -gt $labels.Count){$labels+=('...and {0} more' -f ($supported.Count-$labels.Count))}
   $message=$details+[Environment]::NewLine+[Environment]::NewLine+'Package manager: '+$Manager
   if($Action -ne 'UpgradeAll'){$message+=[Environment]::NewLine+[Environment]::NewLine+($labels -join [Environment]::NewLine)}
-  if($unsupported){if($Action -eq 'Uninstall'){$message+=[Environment]::NewLine+[Environment]::NewLine+("$unsupported selected item(s) are protected Windows components or have no matching package ID and will be skipped.")}else{$message+=[Environment]::NewLine+[Environment]::NewLine+("$unsupported selected item(s) will be skipped because $Manager has no matching package ID.")}}
-  if(-not (Confirm-Action $actionName $message)){return}
-  try {
-    New-Item -ItemType Directory -Path $script:StateDir -Force | Out-Null
-    $manifest=Join-Path $script:StateDir ('package-job-{0}.json' -f [guid]::NewGuid().ToString('N'));$worker=Join-Path $script:StateDir 'package-worker.ps1'
-    if($Action -ne 'UpgradeAll'){ConvertTo-Json -InputObject @($supported) -Depth 4 | Set-Content -LiteralPath $manifest -Encoding UTF8}
-    $workerText=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('cGFyYW0oW1ZhbGlkYXRlU2V0KCdXaW5HZXQnLCdDaG9jb2xhdGV5JyldW3N0cmluZ10kTWFuYWdlcixbVmFsaWRhdGVTZXQoJ0luc3RhbGwnLCdVcGdyYWRlJywnVW5pbnN0YWxsJywnVXBncmFkZUFsbCcpXVtzdHJpbmddJEFjdGlvbixbc3RyaW5nXSRNYW5pZmVzdCkKJEVycm9yQWN0aW9uUHJlZmVyZW5jZT0nQ29udGludWUnCldyaXRlLUhvc3QgKCJUd2VhayB5YnggcGFja2FnZSB0YXNrOiAkQWN0aW9uIHVzaW5nICRNYW5hZ2VyIikgLUZvcmVncm91bmRDb2xvciBDeWFuCmlmKCRBY3Rpb24gLWVxICdVcGdyYWRlQWxsJyl7CiAgaWYoJE1hbmFnZXIgLWVxICdXaW5HZXQnKXsmIHdpbmdldC5leGUgdXBncmFkZSAtLWFsbCAtLWFjY2VwdC1zb3VyY2UtYWdyZWVtZW50cyAtLWFjY2VwdC1wYWNrYWdlLWFncmVlbWVudHMgLS1kaXNhYmxlLWludGVyYWN0aXZpdHl9CiAgZWxzZXsmIGNob2NvLmV4ZSB1cGdyYWRlIGFsbCAteSAtLW5vLXByb2dyZXNzfQogIFdyaXRlLUhvc3QgKFtFbnZpcm9ubWVudF06Ok5ld0xpbmUrIkZpbmlzaGVkIHdpdGggZXhpdCBjb2RlICRMQVNURVhJVENPREUuIikKfWVsc2V7CiAgJGVudHJpZXM9QChHZXQtQ29udGVudCAtTGl0ZXJhbFBhdGggJE1hbmlmZXN0IC1SYXcgfCBDb252ZXJ0RnJvbS1Kc29uKQogIGZvcmVhY2goJGVudHJ5IGluICRlbnRyaWVzKXsKICAgICRpZD1bc3RyaW5nXSRlbnRyeS5JZAogICAgaWYoJE1hbmFnZXIgLWVxICdXaW5HZXQnKXsKICAgICAgJHNvdXJjZT0nd2luZ2V0JztpZigkaWQuU3RhcnRzV2l0aCgnbXNzdG9yZTonKSl7JHNvdXJjZT0nbXNzdG9yZSc7JGlkPSRpZC5TdWJzdHJpbmcoOCl9CiAgICAgIGlmKCRpZCAtbm90bWF0Y2ggJ15bQS1aYS16MC05Ll8rLV0rJCcpe1dyaXRlLVdhcm5pbmcgIlNraXBwaW5nIGludmFsaWQgcGFja2FnZSBJRDogJGlkIjtjb250aW51ZX0KICAgICAgJHZlcmI9c3dpdGNoKCRBY3Rpb24peydJbnN0YWxsJ3snaW5zdGFsbCd9J1VwZ3JhZGUneyd1cGdyYWRlJ30nVW5pbnN0YWxsJ3sndW5pbnN0YWxsJ319CiAgICAgIFdyaXRlLUhvc3QgKFtFbnZpcm9ubWVudF06Ok5ld0xpbmUrIj09PSAkdmVyYiAkKCRlbnRyeS5OYW1lKSA9PT0iKQogICAgICAmIHdpbmdldC5leGUgJHZlcmIgLS1pZCAkaWQgLS1leGFjdCAtLXNvdXJjZSAkc291cmNlIC0tYWNjZXB0LXNvdXJjZS1hZ3JlZW1lbnRzIC0tYWNjZXB0LXBhY2thZ2UtYWdyZWVtZW50cyAtLWRpc2FibGUtaW50ZXJhY3Rpdml0eQogICAgfWVsc2V7CiAgICAgIGlmKCRpZCAtbm90bWF0Y2ggJ15bQS1aYS16MC05Ll8tXSskJyl7V3JpdGUtV2FybmluZyAiU2tpcHBpbmcgaW52YWxpZCBDaG9jb2xhdGV5IElEOiAkaWQiO2NvbnRpbnVlfQogICAgICAkdmVyYj1zd2l0Y2goJEFjdGlvbil7J0luc3RhbGwneydpbnN0YWxsJ30nVXBncmFkZSd7J3VwZ3JhZGUnfSdVbmluc3RhbGwneyd1bmluc3RhbGwnfX0KICAgICAgV3JpdGUtSG9zdCAoW0Vudmlyb25tZW50XTo6TmV3TGluZSsiPT09ICR2ZXJiICQoJGVudHJ5Lk5hbWUpID09PSIpCiAgICAgICYgY2hvY28uZXhlICR2ZXJiICRpZCAteSAtLW5vLXByb2dyZXNzCiAgICB9CiAgICBXcml0ZS1Ib3N0ICgiRXhpdCBjb2RlOiAkTEFTVEVYSVRDT0RFIikKICB9Cn0KV3JpdGUtSG9zdCAoW0Vudmlyb25tZW50XTo6TmV3TGluZSsiQ2xvc2UgdGhpcyB3aW5kb3cgd2hlbiB5b3UgYXJlIGRvbmUgcmV2aWV3aW5nIHRoZSBvdXRwdXQuIikgLUZvcmVncm91bmRDb2xvciBZZWxsb3cKUmVhZC1Ib3N0ICdQcmVzcyBFbnRlciB0byBjbG9zZSc='))
-    Set-Content -LiteralPath $worker -Value $workerText -Encoding UTF8
-    $workerArgs='-NoProfile -ExecutionPolicy Bypass -NoExit -File "{0}" -Manager {1} -Action {2}' -f $worker,$Manager,$Action
-    if($Action -ne 'UpgradeAll'){$workerArgs+=' -Manifest "'+$manifest+'"'}
-    Start-Process -FilePath 'powershell.exe' -ArgumentList $workerArgs | Out-Null
-    Set-Status ($actionName+' started in a separate PowerShell window.')
-  } catch {Show-Notice $_.Exception.Message 'Package task error' 'Error'}
+  if($unsupported){$message+=[Environment]::NewLine+[Environment]::NewLine+("$unsupported selected app(s) have no package ID for $Manager and will be skipped.")}
+  $undo='Package changes are not covered by System Restore. Reinstall or remove the package separately if needed.'
+  if(-not (Confirm-Action $actionName $message $undo)){return}
+  $packagesJson=ConvertTo-Json -InputObject @($supported) -Depth 4 -Compress
+  $worker={
+    param([string]$PackageManager,[string]$PackageAction,[string]$PackagesJson)
+    $ErrorActionPreference='Continue';$items=@($PackagesJson|ConvertFrom-Json);$succeeded=0;$failed=0;$restart=$false;$total=0
+    if($PackageAction -eq 'UpgradeAll'){$total=1;$output=@();if($PackageManager -eq 'WinGet'){$output=& winget.exe upgrade --all --accept-source-agreements --accept-package-agreements --disable-interactivity 2>&1}else{$output=& choco.exe upgrade all -y --no-progress 2>&1};$code=$LASTEXITCODE;if($code -eq 0){$succeeded=1}else{$failed=1};if($code -eq 3010){$restart=$true}}
+    else {
+      $total=$items.Count
+      foreach($item in $items){$id=[string]$item.Id;$source='winget';if($id.StartsWith('msstore:')){$source='msstore';$id=$id.Substring(8)};$output=@()
+        if($PackageManager -eq 'WinGet'){$verb=switch($PackageAction){'Install'{'install'}'Upgrade'{'upgrade'}'Uninstall'{'uninstall'}};$output=& winget.exe $verb --id $id --exact --source $source --accept-source-agreements --accept-package-agreements --disable-interactivity 2>&1}
+        else{$verb=switch($PackageAction){'Install'{'install'}'Upgrade'{'upgrade'}'Uninstall'{'uninstall'}};$output=& choco.exe $verb $id -y --no-progress 2>&1}
+        $code=$LASTEXITCODE;if($code -eq 0 -or $code -eq 3010){$succeeded++}else{$failed++};if($code -eq 3010){$restart=$true}
+      }
+    }
+    [pscustomobject]@{Action=$PackageAction;Manager=$PackageManager;Total=$total;Succeeded=$succeeded;Failed=$failed;RestartRequired=$restart}
+  }
+  Start-UiBackgroundTask -Name ('package-'+$Action.ToLowerInvariant()) -ScriptBlock $worker -Arguments @($Manager,$Action,$packagesJson)
+  if($unsupported){Set-Status ('Starting {0}; {1} unsupported catalog item(s) will be skipped.' -f $actionName,$unsupported)}else{Set-Status ('Starting {0} in the background...' -f $actionName)}
 }
+
 function Get-SystemSummary {
   $count=@($script:AppEntries).Count
   $free=[string]$script:DashboardFree
@@ -958,9 +1044,12 @@ function Refresh-AppList {
 }
 function Apply-AppInventory($Payload) {
   $script:AppEntries=@($Payload.Apps)
+  $script:CatalogInstalledNames=@{}
+  foreach($installedApp in $script:AppEntries){if($installedApp.Name){$normalizedName=([string]$installedApp.Name -replace '[^A-Za-z0-9]','').ToLowerInvariant();if($normalizedName){$script:CatalogInstalledNames[$normalizedName]=$true}}}
   $script:DashboardFree=[string]$Payload.Free
   $script:AppInventoryReady=$true
   Render-AppList
+  if($script:CatalogInstalledOnly){Render-AppCatalog}
   Update-DashboardCounts
   if($script:PendingAppComparison -and $script:PendingAppComparison.ContainsKey('Removed') -and $script:PendingAppComparison.ContainsKey('Failed')) {
     $pending=$script:PendingAppComparison
@@ -1000,11 +1089,10 @@ function Uninstall-SelectedApps {
   if($removable.Count -gt $names.Count) { $extra=(' and {0} more' -f ($removable.Count-$names.Count)) }
   $message='The selected apps will be uninstalled one by one using their registered uninstallers. Store apps are removed from the current account. This can remove app data and cannot be undone with System Restore.'+[Environment]::NewLine+[Environment]::NewLine+($names -join [Environment]::NewLine)+$extra
   if($protected.Count -gt 0) { $message+=[Environment]::NewLine+[Environment]::NewLine+('{0} protected item(s), including Edge or Windows components, will be skipped.' -f $protected.Count) }
-  $answer=[System.Windows.Forms.MessageBox]::Show($message,'Confirm app removal',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2)
-  if($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+  if(-not (Confirm-Action 'Confirm app removal' $message 'App removal cannot be undone with System Restore. Reinstall the app with its publisher or package manager.')) { return }
   $before=Get-SystemSummary
   $uninstallerDefinition=(Get-Command Invoke-DesktopUninstaller -CommandType Function).Definition
-  $workerSource="param([string]`$Json)`nfunction Invoke-DesktopUninstaller([object]`$App) {`n$uninstallerDefinition`n}`n`$apps=@(`$Json | ConvertFrom-Json);`$removed=0;`$failed=0;foreach(`$app in `$apps){try{if(`$app.Type -eq 'Store app'){Remove-AppxPackage -Package `$app.PackageFullName -ErrorAction Stop;`$removed++}else{`$process=Invoke-DesktopUninstaller `$app;if(`$process.ExitCode -eq 0 -or `$process.ExitCode -eq 3010){`$removed++}else{`$failed++}}}catch{`$failed++}};[pscustomobject]@{Removed=`$removed;Failed=`$failed}"
+$workerSource="param([string]`$Json)`nfunction Invoke-DesktopUninstaller([object]`$App) {`n$uninstallerDefinition`n}`n`$apps=@(`$Json | ConvertFrom-Json);`$removed=0;`$failed=0;`$restart=`$false;foreach(`$app in `$apps){try{if(`$app.Type -eq 'Store app'){Remove-AppxPackage -Package `$app.PackageFullName -ErrorAction Stop;`$removed++}else{`$process=Invoke-DesktopUninstaller `$app;if(`$process.ExitCode -eq 0 -or `$process.ExitCode -eq 3010){`$removed++;if(`$process.ExitCode -eq 3010){`$restart=`$true}}else{`$failed++}}}catch{`$failed++}};[pscustomobject]@{Removed=`$removed;Failed=`$failed;RestartRequired=`$restart}"
   $worker=[scriptblock]::Create($workerSource)
   $script:PendingAppComparison=@{Before=$before;Protected=$protected.Count}
   $json=ConvertTo-Json -InputObject @($removable) -Depth 6 -Compress
@@ -1052,6 +1140,9 @@ $subtitle=New-Object System.Windows.Forms.Label
 $subtitle.Text='Tune Windows your way. Review changes, control startup, and compare before and after.'
 $subtitle.ForeColor=[System.Drawing.Color]::FromArgb(174,184,198);$subtitle.Location=New-Object System.Drawing.Point(107,60);$subtitle.AutoSize=$true
 $header.Controls.Add($subtitle)
+$script:PrivilegeBadge=New-Label $(if($isAdministrator){'Running as Administrator'}else{'Limited privileges'}) 107 84 250 22 9
+if($isAdministrator){$script:PrivilegeBadge.ForeColor=[System.Drawing.Color]::FromArgb(117,207,153)}else{$script:PrivilegeBadge.ForeColor=[System.Drawing.Color]::FromArgb(255,190,105)}
+$header.Controls.Add($script:PrivilegeBadge)
 $tabs=New-Object System.Windows.Forms.TabControl
 $tabs.Location=New-Object System.Drawing.Point(18,130);$tabs.Size=New-Object System.Drawing.Size(1128,602);$tabs.Anchor='Top,Bottom,Left,Right'
 $tabs.Font=New-Object System.Drawing.Font('Segoe UI',9)
@@ -1178,7 +1269,8 @@ try {
   }
 } catch {$script:Catalog=@()}
 if(-not $script:Catalog.Count){$installTab.Controls.Add((New-Label 'The app catalog is missing. Download the project ZIP or use the GitHub one-line launcher while online.' 20 46 1000 30 10))}
-$script:CatalogSelected=@{};$script:CatalogCategory='All';$script:CatalogInstalledOnly=$false;$script:RequestedIcons=@{};$script:LoadedIcons=@{};$script:CatalogZoom=100;$script:AppZoom=100
+$script:CatalogSelected=@{};$script:CatalogCategory='All';$script:CatalogInstalledOnly=$false;$script:CatalogFavoritesOnly=$false;$script:CatalogUpdatesOnly=$false;$script:CatalogUpdatesScanned=$false;$script:CatalogUpdateIds=@{};$script:CatalogInstalledNames=@{};$script:FavoriteKeys=@{};$script:RequestedIcons=@{};$script:LoadedIcons=@{};$script:CatalogZoom=100;$script:AppZoom=100
+if(Test-Path -LiteralPath $script:FavoriteAppsFile){try{foreach($favorite in @(Get-Content -LiteralPath $script:FavoriteAppsFile -Raw | ConvertFrom-Json -ErrorAction Stop)){$script:FavoriteKeys[[string]$favorite]=$true}}catch{$script:FavoriteKeys=@{}}}
 $script:CatalogSearch=New-Object System.Windows.Forms.TextBox
 $script:CatalogSearch.Location=New-Object System.Drawing.Point(20,45);$script:CatalogSearch.Size=New-Object System.Drawing.Size(360,28)
 $script:CatalogSearch.BackColor=[Drawing.Color]::FromArgb(35,42,54);$script:CatalogSearch.ForeColor=[Drawing.Color]::White
@@ -1236,7 +1328,7 @@ foreach($category in $script:CatalogCategories) {
   [void]$categoryFlow.Controls.Add($catButton)
 }
 $actionPanel=New-Object System.Windows.Forms.Panel
-$actionPanel.Location=New-Object System.Drawing.Point(20,132);$actionPanel.Size=New-Object System.Drawing.Size(165,430);$actionPanel.Anchor='Top,Bottom,Left'
+$actionPanel.Location=New-Object System.Drawing.Point(20,132);$actionPanel.Size=New-Object System.Drawing.Size(165,595);$actionPanel.Anchor='Top,Bottom,Left'
 $actionPanel.BackColor=[Drawing.Color]::FromArgb(29,35,46);$installTab.Controls.Add($actionPanel)
 $actionPanel.Controls.Add((New-Label 'Actions' 10 8 140 24 11))
 $installSelectedButton=New-Button 'Install selected' 8 37 148
@@ -1248,11 +1340,15 @@ $actionPanel.Controls.Add((New-Label 'Package manager' 10 218 145 24 10))
 $wingetRadio=New-Object System.Windows.Forms.RadioButton;$wingetRadio.Text='WinGet';$wingetRadio.Location=New-Object System.Drawing.Point(12,244);$wingetRadio.AutoSize=$true;$wingetRadio.Checked=$true;$wingetRadio.ForeColor=[Drawing.Color]::White
 $chocoRadio=New-Object System.Windows.Forms.RadioButton;$chocoRadio.Text='Chocolatey';$chocoRadio.Location=New-Object System.Drawing.Point(12,270);$chocoRadio.AutoSize=$true;$chocoRadio.ForeColor=[Drawing.Color]::White
 $actionPanel.Controls.AddRange([System.Windows.Forms.Control[]]@($wingetRadio,$chocoRadio))
-$script:CatalogSelectionLabel=New-Label 'Selected apps: 0' 10 305 145 36 9
+$script:CatalogSelectionLabel=New-Label 'Selected apps: 0' 10 301 145 24 9
 $actionPanel.Controls.Add($script:CatalogSelectionLabel)
-$clearCatalogButton=New-Button 'Clear selection' 8 349 148
-$installedCatalogButton=New-Button 'Show installed apps' 8 392 148
-$actionPanel.Controls.AddRange([System.Windows.Forms.Control[]]@($clearCatalogButton,$installedCatalogButton))
+$script:CatalogDetailsLabel=New-Label 'Select an app card to see its description here.' 10 326 145 44 8
+$clearCatalogButton=New-Button 'Clear selection' 8 378 148
+$installedCatalogButton=New-Button 'Show installed apps' 8 421 148
+$favoriteCatalogButton=New-Button 'Favorites only' 8 464 148
+$scanUpdatesButton=New-Button 'Check for updates' 8 507 148
+$updatesOnlyButton=New-Button 'Updates only' 8 550 148;$updatesOnlyButton.Enabled=$false
+$actionPanel.Controls.AddRange([System.Windows.Forms.Control[]]@($clearCatalogButton,$installedCatalogButton,$favoriteCatalogButton,$scanUpdatesButton,$updatesOnlyButton,$script:CatalogDetailsLabel))
 $script:CatalogGrid=New-Object System.Windows.Forms.Panel
 $script:CatalogGrid.Location=New-Object System.Drawing.Point(195,132);$script:CatalogGrid.Size=New-Object System.Drawing.Size(875,430);$script:CatalogGrid.Anchor='Top,Bottom,Left,Right'
 $script:CatalogGrid.AutoScroll=$false;$script:CatalogGrid.BackColor=[Drawing.Color]::FromArgb(23,28,37)
@@ -1315,10 +1411,22 @@ $script:CatalogManager='WinGet'
 $clearCatalogButton.Add_Click({if(Confirm-Action 'Clear app selection' 'Unselects catalog cards only. It does not change installed apps.'){$script:CatalogSelected.Clear();Render-AppCatalog}})
 $installedCatalogButton.Add_Click({
   $nextInstalledOnly=-not $script:CatalogInstalledOnly
-  $script:CatalogSearch.Clear();$script:CatalogInstalledOnly=$nextInstalledOnly
-  if($script:CatalogInstalledOnly){$installedCatalogButton.Text='Show all apps'}else{$installedCatalogButton.Text='Show installed apps'}
+  $script:CatalogInstalledOnly=$nextInstalledOnly
+  if($script:CatalogInstalledOnly -and -not $script:AppInventoryReady){Refresh-AppList;$script:CatalogResultsLabel.Text='Installed app inventory is loading...'}
+  if($script:CatalogInstalledOnly){$installedCatalogButton.Text='All installed apps'}else{$installedCatalogButton.Text='Show installed apps'}
   Render-AppCatalog
 })
+$favoriteCatalogButton.Add_Click({$script:CatalogFavoritesOnly=-not $script:CatalogFavoritesOnly;if($script:CatalogFavoritesOnly){$favoriteCatalogButton.Text='All favorites'}else{$favoriteCatalogButton.Text='Favorites only'};Render-AppCatalog})
+$scanUpdatesButton.Add_Click({
+  if(-not (Get-Command winget.exe -ErrorAction SilentlyContinue)){Show-Notice 'WinGet is not installed or is unavailable. Update detection uses the Windows Package Manager.' 'WinGet unavailable' 'Warning';return}
+  $ids=@($script:Catalog | Where-Object {$_.Winget -and $_.Winget -ne 'na'} | ForEach-Object {[string]$_.Winget} | Select-Object -Unique)
+  $idsJson=ConvertTo-Json -InputObject @($ids) -Compress
+  $worker={param([string]$IdsJson)$ids=@($IdsJson|ConvertFrom-Json);$text='';$errorText='';try{$lines=& winget.exe list --upgrade-available --details --accept-source-agreements --disable-interactivity 2>&1;$exitCode=$LASTEXITCODE;$text=($lines -join [Environment]::NewLine);if($exitCode -ne 0){$errorText='WinGet returned exit code '+$exitCode}}catch{$errorText=$_.Exception.Message};$matches=@();foreach($id in $ids){$pattern='(?i)(?<![A-Za-z0-9._+-])'+[regex]::Escape([string]$id)+'(?![A-Za-z0-9._+-])';if($text -match $pattern){$matches+=@([string]$id)}};[pscustomobject]@{Ids=@($matches);Error=$errorText;Text=$text}}
+  $script:CatalogUpdatesScanned=$false;$updatesOnlyButton.Enabled=$false
+  Start-UiBackgroundTask -Name 'catalog-updates' -ScriptBlock $worker -Arguments @($idsJson)
+  Set-Status 'Checking installed catalog apps for available WinGet updates...'
+})
+$updatesOnlyButton.Add_Click({if(-not $script:CatalogUpdatesScanned){Show-Notice 'Check for updates first.';return};$script:CatalogUpdatesOnly=-not $script:CatalogUpdatesOnly;if($script:CatalogUpdatesOnly){$updatesOnlyButton.Text='Show all apps'}else{$updatesOnlyButton.Text=('Updates only ({0})' -f $script:CatalogUpdateIds.Count)};Render-AppCatalog})
 $installSelectedButton.Add_Click({Start-CatalogPackageJob 'Install' @($script:CatalogSelected.Values) $script:CatalogManager})
 $updateSelectedButton.Add_Click({Start-CatalogPackageJob 'Upgrade' @($script:CatalogSelected.Values) $script:CatalogManager})
 $uninstallSelectedButton.Add_Click({Start-CatalogPackageJob 'Uninstall' @($script:CatalogSelected.Values) $script:CatalogManager})
@@ -1331,6 +1439,7 @@ $tweaksTab.Controls.Add((New-Label 'Preset level' 22 20 150 26 11))
 $preset=New-Object System.Windows.Forms.ComboBox
 $preset.DropDownStyle='DropDownList';$preset.Items.AddRange([object[]]@('Light','Medium','High','Minimal','Standard'));$preset.SelectedIndex=0
 $preset.Location=New-Object System.Drawing.Point(22,50);$preset.Size=New-Object System.Drawing.Size(180,32)
+$preset.BackColor=[System.Drawing.Color]::FromArgb(35,42,54);$preset.ForeColor=[System.Drawing.Color]::White
 $tweaksTab.Controls.Add($preset)
 $script:PresetSummary=New-Label 'Light: 1 tweak. Selecting a level updates the checklist immediately.' 220 49 740 36 10
 $script:PresetSummary.ForeColor=[System.Drawing.Color]::FromArgb(108,178,255)
@@ -1353,6 +1462,8 @@ foreach($item in $script:Items) {
   [void]$list.Items.Add($row)
 }
 $tweaksTab.Controls.Add($list)
+$script:TweakDetailLabel=New-Label 'Select a tweak to review its description before applying it.' 22 430 1020 28 9
+$tweaksTab.Controls.Add($script:TweakDetailLabel)
 $applyButton=New-Button 'Apply selected tweaks' 22 462 205
 $applyButton.BackColor=[System.Drawing.Color]::FromArgb(37,99,170)
 $tweaksTab.Controls.Add($applyButton)
@@ -1367,6 +1478,7 @@ $tweaksTab.Controls.Add((New-Label 'Selecting a preset changes this checklist on
   $tweaksTab.Controls.Add((New-Label 'MPO display mode' 22 662 120 28 9))
 $mpoMode=New-Object System.Windows.Forms.ComboBox
 $mpoMode.DropDownStyle='DropDownList';[void]$mpoMode.Items.AddRange([object[]]@('Enabled (Windows default)','Disabled (Compatibility)','Fully Disabled'));$mpoMode.SelectedIndex=-1
+$mpoMode.BackColor=[System.Drawing.Color]::FromArgb(35,42,54);$mpoMode.ForeColor=[System.Drawing.Color]::White
   $mpoMode.Location=New-Object System.Drawing.Point(145,658);$mpoMode.Size=New-Object System.Drawing.Size(235,30);$tweaksTab.Controls.Add($mpoMode)
   $mpoButton=New-Button 'Apply MPO mode' 392 654 160;$tweaksTab.Controls.Add($mpoButton)
   $ultimateEnable=New-Button 'Enable Ultimate Performance' 570 654 220;$ultimateDisable=New-Button 'Remove Tweak ybx plan' 805 654 205
@@ -1403,6 +1515,7 @@ $script:PresetSelectionReady=$true
 $initialKeys=$script:PresetKeys['Light']
 foreach($row in $list.Items) { $row.Checked=($initialKeys -contains [string]$row.Tag) }
 $list.Add_ItemChecked({$script:PresetSummary.Text=('Custom selection: {0} tweaks checked.' -f $list.CheckedItems.Count)})
+$list.Add_SelectedIndexChanged({if($list.SelectedItems.Count -gt 0){$selectedKey=[string]$list.SelectedItems[0].Tag;$selectedTweak=@($script:Items | Where-Object {$_.Key -eq $selectedKey} | Select-Object -First 1);if($selectedTweak.Count){$script:TweakDetailLabel.Text=($selectedTweak[0].Name+': '+$selectedTweak[0].Description)}}})
 $applyButton.Add_Click({
   $keys=@($list.CheckedItems | ForEach-Object {[string]$_.Tag})
   Apply-Tweaks $keys
@@ -1474,6 +1587,7 @@ function Start-UiBackgroundTask {
     if($Arguments.Count){$job=Start-Job -ScriptBlock $ScriptBlock -ArgumentList $Arguments -ErrorAction Stop}
     else{$job=Start-Job -ScriptBlock $ScriptBlock -ErrorAction Stop}
     $script:BackgroundJobs[$Name]=$job
+    Set-ExecutionActivity $Name
     if($script:BackgroundPollTimer -and -not $script:BackgroundPollTimer.Enabled){$script:BackgroundPollTimer.Start()}
   } catch { Set-Status ('Could not start background task: {0}' -f $_.Exception.Message) }
 }
@@ -1489,6 +1603,7 @@ $script:StartupSearchTimer=New-Object System.Windows.Forms.Timer
 $script:StartupSearchTimer.Interval=180
 $script:StartupSearchTimer.Add_Tick({$script:StartupSearchTimer.Stop();Render-StartupList})
 $script:BackgroundPollTimer.Add_Tick({
+  Update-ExecutionActivityDisplay
   foreach($name in @($script:BackgroundJobs.Keys)) {
     $job=$script:BackgroundJobs[$name]
     if([string]$job.State -notin @('Completed','Failed','Stopped')){continue}
@@ -1498,17 +1613,23 @@ $script:BackgroundPollTimer.Add_Tick({
     Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
     [void]$script:BackgroundJobs.Remove($name)
     if($failure -or -not $output.Count) {
+      Set-ExecutionActivity $name -Complete -Result 'Failed:'
+      if($name -eq 'temp-scan' -and $script:TempScanButton){$script:TempScanButton.Enabled=$true}
       if($name -eq 'apps'){$script:AppCountLabel.Text='App inventory could not be loaded.'}
+      if($name -like 'package-*'){Add-ChangeHistory 'Package operation' 'Failed' $false $failure}
+      elseif($name -in @('temp-clean','shader-clean','driver-remove','uninstall')){$actionLabel=switch($name){'temp-clean'{'Clean temporary files'}'shader-clean'{'Clear DirectX shader cache'}'driver-remove'{'Remove NVIDIA driver packages'}'uninstall'{'Uninstall selected apps'}};Add-ChangeHistory $actionLabel 'Failed' $false $failure}
       Set-Status ("Background task '$name' failed. " + $failure)
       continue
     }
+    Set-ExecutionActivity $name -Complete -Result 'Completed:'
     $payload=$output[-1]
     switch($name) {
       'apps' { Apply-AppInventory $payload }
       'startup' { Apply-StartupInventory $payload }
       'drivers' { Apply-DriverInventory $payload }
-      'temp-clean' {Set-Status ('Temporary cleanup finished. Items removed: {0}; files in use or protected were skipped.' -f $payload.Removed);Show-Notice ('Temporary file cleanup finished. Items removed: {0}. Files in use were skipped.' -f $payload.Removed)}
-      'shader-clean' {$script:ShaderResult.Text=('Last cleanup: {0} cache items removed | about {1:N1} MB' -f $payload.Removed,$payload.FreedMb);Set-Status 'DirectX shader cache cleanup finished.';Show-Notice ('Shader cache cleanup finished. Windows and games will rebuild it. Approximate cache size before cleanup: {0:N1} MB.' -f $payload.FreedMb)}
+      'temp-scan' {$script:TempPreview=$payload;$script:TempScanButton.Enabled=$true;$cleanButton.Enabled=([long]$payload.TotalFiles -gt 0);$script:TempPreviewList.Items.Clear();foreach($folder in @($payload.Folders)){$row=New-Object System.Windows.Forms.ListViewItem([string]$folder.Path);[void]$row.SubItems.Add(([string]$folder.Files));[void]$row.SubItems.Add((Format-ByteCount ([long]$folder.Bytes)));[void]$script:TempPreviewList.Items.Add($row)};$script:TempScanSummary.Text=('Estimated total: {0} files | {1} | scanned {2}' -f $payload.TotalFiles,(Format-ByteCount ([long]$payload.TotalBytes)),$payload.ScannedAt);Set-Status 'Temporary-file scan finished. Review the estimate before cleanup.'}
+      'temp-clean' {Set-Status ('Temporary cleanup finished. Items removed: {0}; files in use or protected were skipped.' -f $payload.Removed);Add-ChangeHistory 'Clean temporary files' 'Completed' $false ('Removed {0} top-level items. Items can include folders; in-use or protected items were skipped.' -f $payload.Removed);Show-Notice ('Temporary file cleanup finished. Items removed: {0}. Files in use were skipped.' -f $payload.Removed)}
+      'shader-clean' {$script:ShaderResult.Text=('Last cleanup: {0} cache items removed | about {1:N1} MB' -f $payload.Removed,$payload.FreedMb);Set-Status 'DirectX shader cache cleanup finished.';Add-ChangeHistory 'Clear DirectX shader cache' 'Completed' $false ('Removed {0} top-level cache items; approximate prior size {1:N1} MB.' -f $payload.Removed,$payload.FreedMb);Show-Notice ('Shader cache cleanup finished. Windows and games will rebuild it. Approximate cache size before cleanup: {0:N1} MB.' -f $payload.FreedMb)}
       'restore-point' {if($payload.Created){Set-Status 'Restore point created.';Show-Notice 'Windows created a restore point.'}else{Set-Status 'Windows could not create a restore point.';Show-Notice ('Windows could not create a restore point. '+$payload.Error) 'Restore point unavailable' 'Warning'}}
       'tweak-restore-point' {
         $continue=$true
@@ -1521,7 +1642,7 @@ $script:BackgroundPollTimer.Add_Tick({
         if(-not $continue){$answer=[System.Windows.Forms.MessageBox]::Show('Windows could not create a restore point. Continue with NVIDIA driver package removal anyway? Keep a current NVIDIA installer available.','Restore point unavailable',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2);$continue=($answer -eq [System.Windows.Forms.DialogResult]::Yes)}
         if($continue){Start-UiBackgroundTask -Name 'driver-remove' -ScriptBlock $script:DriverRemoveWorker -Arguments @($script:PendingDriverRemovalJson);Set-Status 'Removing selected NVIDIA packages in the background...'}else{Set-Status 'Driver removal canceled because a restore point was unavailable.';$script:PendingDriverRemovalJson=$null}
       }
-      'driver-remove' {Refresh-DriverList;Show-Notice ('Removal finished. Removed: {0}; not removed: {1}. Windows can refuse packages it still needs.' -f $payload.Removed,$payload.Failed);$script:PendingDriverRemovalJson=$null}
+      'driver-remove' {Refresh-DriverList;$result='Completed';if([int]$payload.Failed -gt 0){$result='Completed with failures'};Add-ChangeHistory 'Remove NVIDIA driver packages' $result $false ('Removed {0}; Windows refused or could not remove {1}. The active display package is excluded.' -f $payload.Removed,$payload.Failed);Set-Status ('NVIDIA driver cleanup finished. Removed: {0}; failed: {1}.' -f $payload.Removed,$payload.Failed);Show-Notice ('Removal finished. Removed: {0}; not removed: {1}. Windows can refuse packages it still needs.' -f $payload.Removed,$payload.Failed);$script:PendingDriverRemovalJson=$null}
       'mpo-restore-point' {$continue=[bool]$payload.Created;if(-not $continue){$answer=[System.Windows.Forms.MessageBox]::Show('Windows could not create a restore point. Continue with the saved registry backup only?','Restore point unavailable',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2);$continue=($answer -eq [System.Windows.Forms.DialogResult]::Yes)};if($continue){$mode=$script:PendingMpoMode;$script:PendingMpoMode=$null;Apply-MpoSetting $mode -SkipPreparation}else{Set-Status 'Display change canceled because a restore point was unavailable.';$script:PendingMpoMode=$null}}
       'ultimate-restore-point' {$continue=[bool]$payload.Created;if(-not $continue){$answer=[System.Windows.Forms.MessageBox]::Show('Windows could not create a restore point. Continue with the saved power-plan backup only?','Restore point unavailable',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2);$continue=($answer -eq [System.Windows.Forms.DialogResult]::Yes)};if($continue){Enable-UltimatePlan -SkipPreparation}else{Set-Status 'Power plan change canceled because a restore point was unavailable.'}}
       'dashboard' {
@@ -1536,9 +1657,21 @@ $script:BackgroundPollTimer.Add_Tick({
       }
       'uninstall' {
         if($script:PendingAppComparison){$script:PendingAppComparison.Removed=[int]$payload.Removed;$script:PendingAppComparison.Failed=([int]$payload.Failed+$script:PendingAppComparison.Protected)}
+        $result='Completed';if([int]$payload.Failed -gt 0){$result='Completed with failures'};Add-ChangeHistory 'Uninstall selected apps' $result ([bool]$payload.RestartRequired) ('Removed {0}; failed or protected {1}.' -f $payload.Removed,([int]$payload.Failed+$script:PendingAppComparison.Protected))
         Set-Status ('Batch uninstall finished. Removed: {0}; failed or protected: {1}.' -f $payload.Removed,([int]$payload.Failed+$script:PendingAppComparison.Protected))
         Refresh-AppList
       }
+      'catalog-updates' {
+        if($payload.Error){$script:CatalogUpdatesScanned=$false;$updatesOnlyButton.Enabled=$false;Set-Status ('WinGet update scan failed: '+$payload.Error)}else{$script:CatalogUpdateIds=@{};foreach($id in @($payload.Ids)){$script:CatalogUpdateIds[[string]$id]=$true};$script:CatalogUpdatesScanned=$true;$updatesOnlyButton.Enabled=$true;$updatesOnlyButton.Text=('Updates only ({0})' -f $script:CatalogUpdateIds.Count);$script:CatalogUpdatesOnly=$true;Render-AppCatalog;Set-Status ('WinGet update scan finished. Available updates found for {0} catalog app(s).' -f $script:CatalogUpdateIds.Count)}
+      }
+    }
+    if($name -like 'package-*'){
+      $result='Completed';if([int]$payload.Failed -gt 0){$result='Completed with failures'}
+      $actionLabel=switch([string]$payload.Action){'Install'{'Install selected apps'}'Upgrade'{'Update selected apps'}'Uninstall'{'Uninstall selected apps'}'UpgradeAll'{'Update all packages'}default{'Package operation'}}
+      $details=('Manager: {0}; succeeded: {1}; failed: {2}; selected or command count: {3}.' -f $payload.Manager,$payload.Succeeded,$payload.Failed,$payload.Total)
+      Add-ChangeHistory $actionLabel $result ([bool]$payload.RestartRequired) $details
+      Set-Status ('{0} finished. Succeeded: {1}; failed: {2}{3}.' -f $actionLabel,$payload.Succeeded,$payload.Failed,$(if($payload.RestartRequired){'; restart may be needed'}else{''}))
+      Show-Notice ($script:StatusLabel.Text) 'Package operation finished' $(if([int]$payload.Failed -gt 0){'Warning'}else{'Information'})
     }
   }
   if($script:BackgroundJobs.Count -eq 0){$script:BackgroundPollTimer.Stop()}
@@ -1649,17 +1782,26 @@ $removeDriversButton.Add_Click({Remove-SelectedDisplayDrivers})
 
 $maintenanceTab=New-Tab 'Maintenance'
 $maintenanceTab.Controls.Add((New-Label 'Clean user %TEMP% and Windows Temp folders. This frees storage; speed gains vary by PC.' 24 26 980 48 11))
-$cleanButton=New-Button 'Clean temporary files' 24 94 220
-$maintenanceTab.Controls.Add($cleanButton)
-$maintenanceTab.Controls.Add((New-Label 'Files in use are skipped. Temporary file deletion cannot be undone.' 24 148 950 36 9))
+$script:TempScanButton=New-Button 'Scan temporary files' 24 84 220
+$cleanButton=New-Button 'Clean reviewed files' 260 84 220
+$cleanButton.Enabled=$false
+$maintenanceTab.Controls.AddRange([System.Windows.Forms.Control[]]@($script:TempScanButton,$cleanButton))
+$script:TempScanSummary=New-Label 'Scan to estimate file count and size before cleanup.' 24 132 990 28 10
+$maintenanceTab.Controls.Add($script:TempScanSummary)
+$script:TempPreviewList=New-Object System.Windows.Forms.ListView
+$script:TempPreviewList.Location=New-Object System.Drawing.Point(24,166);$script:TempPreviewList.Size=New-Object System.Drawing.Size(850,182);$script:TempPreviewList.Anchor='Top,Left,Right';$script:TempPreviewList.View='Details';$script:TempPreviewList.FullRowSelect=$true;$script:TempPreviewList.GridLines=$true
+$script:TempPreviewList.BackColor=[System.Drawing.Color]::FromArgb(29,35,46);$script:TempPreviewList.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
+[void]$script:TempPreviewList.Columns.Add('Folder',560);[void]$script:TempPreviewList.Columns.Add('Files',100);[void]$script:TempPreviewList.Columns.Add('Estimated size',150);$maintenanceTab.Controls.Add($script:TempPreviewList)
+$maintenanceTab.Controls.Add((New-Label 'Estimates can change while Windows and apps are running. Files in use or protected by Windows may be skipped.' 24 356 1000 38 9))
+$script:TempScanButton.Add_Click({Scan-TempFolders})
 $cleanButton.Add_Click({Clean-Temp})
-$diskCleanupButton=New-Button 'Open Windows Disk Cleanup' 270 94 235
+$diskCleanupButton=New-Button 'Open Windows Disk Cleanup' 24 410 235
 $maintenanceTab.Controls.Add($diskCleanupButton)
 $diskCleanupButton.Add_Click({if(Confirm-Action 'Open Windows Disk Cleanup' 'Opens Windows Disk Cleanup so you can review categories and choose what to remove. Nothing is deleted by opening the tool.') {Start-Process cleanmgr.exe;Set-Status 'Opened Windows Disk Cleanup.'}})
-$shaderButton=New-Button 'Clear DirectX shader cache' 24 210 260
+$shaderButton=New-Button 'Clear DirectX shader cache' 24 468 260
 $maintenanceTab.Controls.Add($shaderButton)
-$maintenanceTab.Controls.Add((New-Label 'Windows and games rebuild this cache. The first game launch afterward may stutter temporarily.' 24 260 950 38 9))
-$script:ShaderResult=New-Label 'No shader cache cleanup yet.' 24 310 950 32 10
+$maintenanceTab.Controls.Add((New-Label 'Windows and games rebuild this cache. The first game launch afterward may stutter temporarily.' 24 512 950 38 9))
+$script:ShaderResult=New-Label 'No shader cache cleanup yet.' 24 552 950 32 10
 $maintenanceTab.Controls.Add($script:ShaderResult)
 $shaderButton.Add_Click({Clear-ShaderCache})
 
@@ -1679,11 +1821,26 @@ $pointButton.Add_Click({
 })
 $restoreButton.Add_Click({Restore-SavedSettings})
 
+$historyTab=New-Tab 'History'
+$historyTab.Controls.Add((New-Label 'Recent changes confirmed in Tweak ybx, their result, and whether a restart or sign-out may be needed.' 24 22 1020 34 10))
+$script:HistoryCountLabel=New-Label 'Loading local history...' 24 58 900 26 9;$historyTab.Controls.Add($script:HistoryCountLabel)
+$script:HistoryList=New-Object System.Windows.Forms.ListView
+$script:HistoryList.Location=New-Object System.Drawing.Point(24,92);$script:HistoryList.Size=New-Object System.Drawing.Size(1080,390);$script:HistoryList.Anchor='Top,Bottom,Left,Right';$script:HistoryList.View='Details';$script:HistoryList.FullRowSelect=$true;$script:HistoryList.GridLines=$true
+$script:HistoryList.BackColor=[System.Drawing.Color]::FromArgb(29,35,46);$script:HistoryList.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
+[void]$script:HistoryList.Columns.Add('Change',250);[void]$script:HistoryList.Columns.Add('Time',165);[void]$script:HistoryList.Columns.Add('Result',145);[void]$script:HistoryList.Columns.Add('Restart required',170);$historyTab.Controls.Add($script:HistoryList)
+$refreshHistoryButton=New-Button 'Refresh history' 24 498 180;$historyTab.Controls.Add($refreshHistoryButton);$refreshHistoryButton.Add_Click({Refresh-ChangeHistory})
+Refresh-ChangeHistory
+
 $footer=New-Object System.Windows.Forms.Panel
-$footer.Dock='Bottom';$footer.Height=42;$footer.BackColor=[System.Drawing.Color]::FromArgb(29,35,46)
+$footer.Dock='Bottom';$footer.Height=54;$footer.BackColor=[System.Drawing.Color]::FromArgb(29,35,46)
 $script:Form.Controls.Add($footer)
-$script:StatusLabel=New-Label 'Ready. Select a category to begin.' 20 10 980 23 9
+$script:StatusLabel=New-Label 'Ready. Select a category to begin.' 20 5 980 21 9
 $footer.Controls.Add($script:StatusLabel)
+$script:ExecutionLabel=New-Label 'No operation running.' 20 28 790 20 8
+$script:ExecutionLabel.ForeColor=[System.Drawing.Color]::FromArgb(147,177,210);$footer.Controls.Add($script:ExecutionLabel)
+$script:ExecutionProgress=New-Object System.Windows.Forms.ProgressBar;$script:ExecutionProgress.Location=New-Object System.Drawing.Point(830,29);$script:ExecutionProgress.Size=New-Object System.Drawing.Size(190,15);$script:ExecutionProgress.Style='Marquee';$script:ExecutionProgress.MarqueeAnimationSpeed=28;$script:ExecutionProgress.Visible=$false;$script:ExecutionProgress.Anchor='Top,Right';$footer.Controls.Add($script:ExecutionProgress)
+$footer.Add_SizeChanged({$script:ExecutionProgress.Location=New-Object System.Drawing.Point([Math]::Max(200,$footer.ClientSize.Width-215),29);$script:ExecutionLabel.Width=[Math]::Max(150,$footer.ClientSize.Width-260)})
+$script:ActivityStarted=@{};$script:LastActivityText='No operation running.'
 
 $tabs.Location=New-Object System.Drawing.Point(18,130)
 $tabs.Size=New-Object System.Drawing.Size([Math]::Max(720,$script:Form.ClientSize.Width-36),[Math]::Max(450,$script:Form.ClientSize.Height-130-$footer.Height-12))
