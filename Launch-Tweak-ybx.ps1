@@ -28,7 +28,7 @@
     Set-ExecutionPolicy -Scope Process Bypass -Force
     & $path
   } catch {
-    Write-Error ("Tweak ybx failed: {0}`nFile: {1}`nLine: {2}" -f $_.Exception.Message,$_.InvocationInfo.ScriptName,$_.InvocationInfo.ScriptLineNumber)
+    Write-Host ('Tweak ybx failed: ' + $_.Exception.Message) -ForegroundColor Red
   }
 }
 
