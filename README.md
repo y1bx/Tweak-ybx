@@ -4,6 +4,16 @@ An English-language PowerShell desktop assistant for reviewing Windows settings,
 
 > **Before you start:** Read each confirmation carefully. This app can make system changes when you approve them. A restore point cannot recover uninstalled apps or deleted files. No tweak guarantees a measurable speed increase.
 
+## Interface polish
+
+The original dark interface now has clearer section icons, color-coded dashboard badges, responsive dashboard cards, and a sharper transparent logo with a multi-resolution Windows icon. The preview below uses sample device values.
+
+![Polished Overview preview](docs/images/overview-polished-preview.png)
+
+## Layout and zoom
+
+The System page groups its controls into evenly sized rows for Windows preferences, device and performance settings, and system tools. The layout adapts to the window width. The Install page reflows its cards when the window or zoom changes, and keeps scrolling available for the catalog.
+
 ## Latest update
 
 This update adds a fixed execution area with a live operation name, elapsed time, and an activity indicator for background work. Actions show a review screen with their expected scope and reversal information before they run. A local history records completed changes and restart notes. Maintenance now scans temporary folders and shows estimated file counts and sizes before cleanup. The app catalog adds saved favorites, installed-app filtering, and a WinGet update scan. The interface also shows the current permission level, and selected tweaks and app cards have a visible description area.

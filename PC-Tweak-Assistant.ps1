@@ -176,6 +176,176 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
+# Small, locally drawn icons used by the existing desktop interface.
+$script:UiGlyphCache=@{}
+function New-UiRoundedPath([single]$X,[single]$Y,[single]$Width,[single]$Height,[single]$Radius) {
+  $path=New-Object System.Drawing.Drawing2D.GraphicsPath
+  $d=[single][Math]::Min($Radius*2,[Math]::Min($Width,$Height))
+  $path.AddArc($X,$Y,$d,$d,180,90)
+  $path.AddArc(($X+$Width-$d),$Y,$d,$d,270,90)
+  $path.AddArc(($X+$Width-$d),($Y+$Height-$d),$d,$d,0,90)
+  $path.AddArc($X,($Y+$Height-$d),$d,$d,90,90)
+  $path.CloseFigure()
+  return $path
+}
+function Draw-UiSegment($Graphics,$Pen,[single]$X1,[single]$Y1,[single]$X2,[single]$Y2) {
+  $Graphics.DrawLine($Pen,$X1,$Y1,$X2,$Y2)
+}
+function Draw-UiOutline($Graphics,$Pen,[single]$X,[single]$Y,[single]$Width,[single]$Height,[single]$Radius=2) {
+  $path=New-UiRoundedPath $X $Y $Width $Height $Radius
+  try {$Graphics.DrawPath($Pen,$path)} finally {$path.Dispose()}
+}
+function Get-UiGlyphImage([string]$Name,[int]$Size=32) {
+  $cacheKey=$Name+':'+$Size
+  if($script:UiGlyphCache.ContainsKey($cacheKey)){return $script:UiGlyphCache[$cacheKey]}
+  $large=New-Object System.Drawing.Bitmap(96,96)
+  $graphics=[System.Drawing.Graphics]::FromImage($large)
+  $palette=switch($Name) {
+    'CPU'       {@(48,43,72,199,170,255);break}
+    'Memory'    {@(33,60,67,129,219,213);break}
+    'Disk'      {@(60,53,44,244,199,125);break}
+    'AppsCount' {@(48,45,73,193,176,255);break}
+    'GPU'       {@(37,63,56,152,223,179);break}
+    default     {@(38,55,77,145,197,255)}
+  }
+  $background=New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb($palette[0],$palette[1],$palette[2]))
+  $edge=New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(65,91,122),0.7)
+  $pen=New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb($palette[3],$palette[4],$palette[5]),1.65)
+  $path=New-UiRoundedPath 0.5 0.5 23 23 5
+  try {
+    $graphics.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $graphics.ScaleTransform(4,4)
+    $pen.StartCap='Round';$pen.EndCap='Round';$pen.LineJoin='Round'
+    $graphics.FillPath($background,$path);$graphics.DrawPath($edge,$path)
+    switch($Name) {
+      'Overview' {
+        Draw-UiOutline $graphics $pen 5 5 6 6 1.4;Draw-UiOutline $graphics $pen 13 5 6 6 1.4
+        Draw-UiOutline $graphics $pen 5 13 6 6 1.4;Draw-UiOutline $graphics $pen 13 13 6 6 1.4
+      }
+      'Install' {
+        Draw-UiSegment $graphics $pen 12 5 12 14;Draw-UiSegment $graphics $pen 8 11 12 15
+        Draw-UiSegment $graphics $pen 12 15 16 11;Draw-UiOutline $graphics $pen 5 16 14 4 1
+      }
+      'Tweaks' {
+        Draw-UiSegment $graphics $pen 5 7 19 7;Draw-UiSegment $graphics $pen 5 12 19 12
+        Draw-UiSegment $graphics $pen 5 17 19 17
+        Draw-UiOutline $graphics $pen 8 5 3 4 1;Draw-UiOutline $graphics $pen 14 10 3 4 1
+        Draw-UiOutline $graphics $pen 8 15 3 4 1
+      }
+      'Apps' {
+        Draw-UiOutline $graphics $pen 5 5 6 6 1.2;Draw-UiOutline $graphics $pen 13 5 6 6 1.2
+        Draw-UiOutline $graphics $pen 5 13 6 6 1.2;Draw-UiOutline $graphics $pen 13 13 6 6 1.2
+        Draw-UiSegment $graphics $pen 15 16 17 16
+      }
+      'Startup' {
+        $graphics.DrawArc($pen,[single]5,[single]6,[single]14,[single]14,[single] -55,[single]290)
+        Draw-UiSegment $graphics $pen 12 4 12 12
+      }
+      'System' {
+        Draw-UiOutline $graphics $pen 4 5 16 11 2
+        Draw-UiSegment $graphics $pen 12 16 12 19;Draw-UiSegment $graphics $pen 8 19 16 19
+      }
+      'Tools' {
+        Draw-UiSegment $graphics $pen 6 18 15 9
+        $graphics.DrawArc($pen,[single]12,[single]4,[single]8,[single]8,[single]15,[single]245)
+        Draw-UiSegment $graphics $pen 7 17 8 18
+      }
+      'GPU Drivers' {
+        Draw-UiOutline $graphics $pen 6 6 12 12 2;Draw-UiOutline $graphics $pen 9 9 6 6 1
+        foreach($n in @(8,12,16)){
+          Draw-UiSegment $graphics $pen $n 4 $n 6;Draw-UiSegment $graphics $pen $n 18 $n 20
+          Draw-UiSegment $graphics $pen 4 $n 6 $n;Draw-UiSegment $graphics $pen 18 $n 20 $n
+        }
+      }
+      'Maintenance' {
+        $graphics.DrawArc($pen,[single]5,[single]5,[single]14,[single]14,[single]30,[single]280)
+        Draw-UiSegment $graphics $pen 16 4 19 5;Draw-UiSegment $graphics $pen 19 5 19 8
+        Draw-UiSegment $graphics $pen 9 12 11 14;Draw-UiSegment $graphics $pen 11 14 15 10
+      }
+      'Recovery' {
+        $graphics.DrawArc($pen,[single]5,[single]5,[single]14,[single]14,[single]210,[single]285)
+        Draw-UiSegment $graphics $pen 5 7 5 11;Draw-UiSegment $graphics $pen 5 11 9 11
+        Draw-UiSegment $graphics $pen 12 8 12 12;Draw-UiSegment $graphics $pen 12 12 15 14
+      }
+      'Browser' {
+        $graphics.DrawEllipse($pen,[single]5,[single]5,[single]14,[single]14)
+        $graphics.DrawEllipse($pen,[single]9,[single]5,[single]6,[single]14)
+        Draw-UiSegment $graphics $pen 5 12 19 12
+      }
+      'Network' {
+        Draw-UiOutline $graphics $pen 9 4 6 5 1
+        Draw-UiOutline $graphics $pen 4 15 6 5 1;Draw-UiOutline $graphics $pen 14 15 6 5 1
+        Draw-UiSegment $graphics $pen 12 9 12 12;Draw-UiSegment $graphics $pen 7 12 17 12
+        Draw-UiSegment $graphics $pen 7 12 7 15;Draw-UiSegment $graphics $pen 17 12 17 15
+      }
+      'Lock' {
+        Draw-UiOutline $graphics $pen 6 11 12 9 2
+        $graphics.DrawArc($pen,[single]8,[single]4,[single]8,[single]10,[single]180,[single]180)
+        Draw-UiSegment $graphics $pen 12 15 12 17
+      }
+      'History' {
+        $graphics.DrawEllipse($pen,[single]5,[single]5,[single]14,[single]14)
+        Draw-UiSegment $graphics $pen 12 8 12 12;Draw-UiSegment $graphics $pen 12 12 15 14
+      }
+      'Windows' {
+        Draw-UiOutline $graphics $pen 5 5 6 6 1;Draw-UiOutline $graphics $pen 13 5 6 6 1
+        Draw-UiOutline $graphics $pen 5 13 6 6 1;Draw-UiOutline $graphics $pen 13 13 6 6 1
+      }
+      'CPU' {
+        Draw-UiOutline $graphics $pen 6 6 12 12 2;Draw-UiOutline $graphics $pen 9 9 6 6 1
+        foreach($n in @(8,12,16)){
+          Draw-UiSegment $graphics $pen $n 4 $n 6;Draw-UiSegment $graphics $pen $n 18 $n 20
+          Draw-UiSegment $graphics $pen 4 $n 6 $n;Draw-UiSegment $graphics $pen 18 $n 20 $n
+        }
+      }
+      'Memory' {
+        Draw-UiOutline $graphics $pen 4 7 16 9 2
+        Draw-UiOutline $graphics $pen 7 9 3 4 0.8;Draw-UiOutline $graphics $pen 14 9 3 4 0.8
+        foreach($n in @(7,11,15,18)){Draw-UiSegment $graphics $pen $n 16 $n 19}
+      }
+      'Disk' {
+        Draw-UiOutline $graphics $pen 5 5 14 14 2
+        Draw-UiSegment $graphics $pen 5 14 19 14;Draw-UiSegment $graphics $pen 8 17 10 17
+      }
+      'AppsCount' {
+        Draw-UiOutline $graphics $pen 5 5 10 10 2;Draw-UiOutline $graphics $pen 9 9 10 10 2
+      }
+      'GPU' {
+        Draw-UiOutline $graphics $pen 4 6 16 12 2
+        $graphics.DrawEllipse($pen,[single]8,[single]9,[single]6,[single]6)
+        Draw-UiSegment $graphics $pen 20 10 21 10;Draw-UiSegment $graphics $pen 20 14 21 14
+      }
+      default {
+        Draw-UiSegment $graphics $pen 7 12 17 12;Draw-UiSegment $graphics $pen 13 8 17 12
+        Draw-UiSegment $graphics $pen 17 12 13 16
+      }
+    }
+  } finally {$path.Dispose();$pen.Dispose();$edge.Dispose();$background.Dispose();$graphics.Dispose()}
+  $small=New-Object System.Drawing.Bitmap($Size,$Size)
+  $resize=[System.Drawing.Graphics]::FromImage($small)
+  try {
+    $resize.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $resize.PixelOffsetMode=[System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+    $resize.DrawImage($large,0,0,$Size,$Size)
+  } finally {$resize.Dispose();$large.Dispose()}
+  $script:UiGlyphCache[$cacheKey]=$small
+  return $small
+}
+function Get-UiButtonGlyph([string]$Text) {
+  switch -Wildcard ($Text) {
+    '*uninstall*' {return 'Apps'}
+    '*install*' {return 'Install'}
+    '*refresh*' {return 'Maintenance'}
+    '*restore*' {return 'Recovery'}
+    '*startup*' {return 'Startup'}
+    '*update*' {return 'Maintenance'}
+    '*history*' {return 'History'}
+    '*clean*' {return 'Tools'}
+    '*apply*' {return 'Tweaks'}
+  }
+  return $null
+}
+
 function New-Label([string]$Text,[int]$X,[int]$Y,[int]$Width,[int]$Height=40,[int]$Size=10) {
   $control=New-Object System.Windows.Forms.Label
   $control.Text=$Text;$control.Location=New-Object System.Drawing.Point($X,$Y);$control.Size=New-Object System.Drawing.Size($Width,$Height)
@@ -188,6 +358,13 @@ function New-Button([string]$Text,[int]$X,[int]$Y,[int]$Width=190) {
   $control.FlatStyle='Flat';$control.FlatAppearance.BorderColor=[System.Drawing.Color]::FromArgb(72,88,110)
   $control.BackColor=[System.Drawing.Color]::FromArgb(45,57,74);$control.ForeColor=[System.Drawing.Color]::White
   $control.Font=New-Object System.Drawing.Font('Segoe UI Semibold',9)
+  $glyphName=Get-UiButtonGlyph $Text
+  if($glyphName -and $Width -ge 135) {
+    $control.Image=Get-UiGlyphImage $glyphName 18
+    $control.TextImageRelation=[System.Windows.Forms.TextImageRelation]::ImageBeforeText
+    $control.TextAlign=[System.Drawing.ContentAlignment]::MiddleCenter
+    $control.ImageAlign=[System.Drawing.ContentAlignment]::MiddleCenter
+  }
   return $control
 }
 
@@ -834,90 +1011,115 @@ function Test-CatalogSearchMatch([string]$Value,[string]$Query) {
   return ($Value -like $pattern)
 }
 function Load-VisibleCatalogIcons {
-  if(-not $script:CatalogGrid -or -not $script:Form.Visible -or $tabs.SelectedTab -ne $installTab){return}
-  $viewport=New-Object System.Drawing.Rectangle(0,0,$script:CatalogViewport.ClientSize.Width,$script:CatalogViewport.ClientSize.Height)
-  foreach($tile in $script:CatalogContent.Controls){if($tile.Tag -and $tile.Bounds.IntersectsWith($viewport)){Request-AppIcon $tile.Tag $tile}}
+  if(-not $script:CatalogGrid -or -not $script:Form.Visible -or $tabs.SelectedTab -ne $installTab -or -not $script:CatalogViewport){return}
+  if($script:CatalogLayoutBusy -or $script:UiZoomBusy){return}
+  $x=0;$y=0
+  if($script:CatalogHScroll){$x=$script:CatalogHScroll.Value}
+  if($script:CatalogVScroll){$y=$script:CatalogVScroll.Value}
+  $viewport=New-Object System.Drawing.Rectangle($x,$y,$script:CatalogViewport.ClientSize.Width,$script:CatalogViewport.ClientSize.Height)
+  foreach($tile in $script:CatalogContent.Controls) {
+    if($tile.Tag -and $tile.Bounds.IntersectsWith($viewport)){Request-AppIcon $tile.Tag $tile}
+  }
 }
 function Set-CatalogZoom([int]$Delta) {
   $newZoom=[Math]::Max(70,[Math]::Min(150,$script:CatalogZoom+$Delta))
   if($newZoom -eq $script:CatalogZoom){return}
-  $oldScrollX=0;$oldScrollY=0;if($script:CatalogHScroll){$oldScrollX=$script:CatalogHScroll.Value};if($script:CatalogVScroll){$oldScrollY=$script:CatalogVScroll.Value}
   $script:CatalogZoom=$newZoom
   if($script:CatalogZoomLabel){$script:CatalogZoomLabel.Text=('{0}%' -f $newZoom)}
-  Render-AppCatalog
-  Set-CatalogGridScroll $oldScrollX $oldScrollY
+  Set-CatalogGridLayout
 }
 function Invoke-CatalogWheel($Sender,$EventArgs) {
   if(([System.Windows.Forms.Control]::ModifierKeys -band [System.Windows.Forms.Keys]::Control) -ne 0) {
     if($EventArgs.Delta -gt 0){Set-AppZoom 10}else{Set-AppZoom -10}
     return
   }
-  if(-not $script:CatalogVScroll){return}
-  if(([System.Windows.Forms.Control]::ModifierKeys -band [System.Windows.Forms.Keys]::Shift) -ne 0){Set-CatalogGridScroll ($script:CatalogHScroll.Value-[int]($EventArgs.Delta/120)*$script:CatalogHScroll.SmallChange) $script:CatalogVScroll.Value;return}
-  $current=$script:CatalogVScroll.Value
-  $maximum=$script:CatalogVScroll.Maximum-$script:CatalogVScroll.LargeChange+1
-  $step=[Math]::Max(36,[int][Math]::Round(54*$script:CatalogZoom*$script:AppZoom/10000.0))
-  $target=[Math]::Max(0,[Math]::Min($maximum,$current-[int]($EventArgs.Delta/120)*$step))
-  Set-CatalogGridScroll $script:CatalogHScroll.Value $target
+  if(-not $script:CatalogVScroll -or -not $script:CatalogHScroll){return}
+  $step=[Math]::Max(30,[int][Math]::Round(54*$script:CatalogZoom*$script:AppZoom/10000.0))
+  $delta=[int]($EventArgs.Delta/120)*$step
+  if(([System.Windows.Forms.Control]::ModifierKeys -band [System.Windows.Forms.Keys]::Shift) -ne 0) {
+    Set-CatalogGridScroll ($script:CatalogHScroll.Value-$delta) $script:CatalogVScroll.Value
+  } else {
+    Set-CatalogGridScroll $script:CatalogHScroll.Value ($script:CatalogVScroll.Value-$delta)
+  }
 }
 function Set-CatalogGridScroll([int]$X,[int]$Y) {
   if(-not $script:CatalogHScroll -or -not $script:CatalogVScroll){return}
   $maxX=[Math]::Max(0,$script:CatalogHScroll.Maximum-$script:CatalogHScroll.LargeChange+1)
   $maxY=[Math]::Max(0,$script:CatalogVScroll.Maximum-$script:CatalogVScroll.LargeChange+1)
-  $script:CatalogHScroll.Value=[Math]::Max(0,[Math]::Min($maxX,$X))
-  $script:CatalogVScroll.Value=[Math]::Max(0,[Math]::Min($maxY,$Y))
+  $script:CatalogScrollBusy=$true
+  try {
+    $script:CatalogHScroll.Value=[Math]::Max(0,[Math]::Min($maxX,$X))
+    $script:CatalogVScroll.Value=[Math]::Max(0,[Math]::Min($maxY,$Y))
+  } finally {$script:CatalogScrollBusy=$false}
   Apply-CatalogGridScroll
   Load-VisibleCatalogIcons
+  if($script:CatalogHScrollTrack){$script:CatalogHScrollTrack.Invalidate()}
 }
 function Apply-CatalogGridScroll {
-  if(-not $script:CatalogGrid -or -not $script:CatalogContent){return}
-  $script:CatalogContent.SuspendLayout()
-  foreach($tile in $script:CatalogContent.Controls){
-    if(-not $tile.Tag){continue}
-    $position=$script:CatalogTilePositions[[string]$tile.Tag.Key]
-    if($position){$tile.Location=New-Object System.Drawing.Point(($position.X-$script:CatalogHScroll.Value),($position.Y-$script:CatalogVScroll.Value))}
-  }
-  $script:CatalogContent.ResumeLayout($false)
+  if(-not $script:CatalogContent -or -not $script:CatalogHScroll -or -not $script:CatalogVScroll){return}
+  $location=New-Object System.Drawing.Point((-$script:CatalogHScroll.Value),(-$script:CatalogVScroll.Value))
+  if($script:CatalogContent.Location -ne $location){$script:CatalogContent.Location=$location}
 }
 function Set-CatalogGridLayout {
-  if(-not $script:CatalogGrid -or -not $script:CatalogContent){return}
-  $scrollX=0;$scrollY=0;if($script:CatalogHScroll){$scrollX=$script:CatalogHScroll.Value};if($script:CatalogVScroll){$scrollY=$script:CatalogVScroll.Value}
-  $barWidth=[System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth;$barHeight=[System.Windows.Forms.SystemInformation]::HorizontalScrollBarHeight
-  $viewportWidth=[Math]::Max(120,$script:CatalogGrid.ClientSize.Width-$barWidth)
-  $viewportHeight=[Math]::Max(120,$script:CatalogGrid.ClientSize.Height)
-  $script:CatalogViewport.Location=New-Object System.Drawing.Point(0,0);$script:CatalogViewport.Size=New-Object System.Drawing.Size($viewportWidth,$viewportHeight)
-  $script:CatalogVScroll.Location=New-Object System.Drawing.Point($viewportWidth,0);$script:CatalogVScroll.Size=New-Object System.Drawing.Size($barWidth,$viewportHeight)
-  $script:CatalogHScroll.Location=New-Object System.Drawing.Point($script:CatalogGrid.Left,($script:CatalogGrid.Top+$viewportHeight));$script:CatalogHScroll.Size=New-Object System.Drawing.Size($viewportWidth,[Math]::Max(22,$barHeight))
-  if($script:CatalogHScrollTrack){$script:CatalogHScrollTrack.Location=$script:CatalogHScroll.Location;$script:CatalogHScrollTrack.Size=$script:CatalogHScroll.Size;$script:CatalogHScrollTrack.BringToFront();$script:CatalogHScrollTrack.Invalidate()}
-  $script:CatalogVScroll.Anchor='Top,Bottom,Right';$script:CatalogHScroll.Anchor='Bottom,Left,Right'
-  $availableWidth=[Math]::Max(120,$viewportWidth-12)
-  $scale=$script:CatalogZoom*$script:AppZoom/10000.0
-  $tileHeight=[Math]::Max(34,[int][Math]::Round(48*$scale))
-  $desiredWidth=[Math]::Max(96,[int][Math]::Round(160*$scale))
-  $cellWidth=$desiredWidth+12;$visibleColumns=[Math]::Max(1,[int][Math]::Floor($availableWidth/[double]$cellWidth))
-  $tileWidth=[Math]::Min($desiredWidth,[Math]::Max(80,[int][Math]::Floor($availableWidth/[double]$visibleColumns)-12))
-  $cellWidth=$tileWidth+12;$columns=$visibleColumns;$rowHeight=$tileHeight+8;$tileIndex=0
+  if($script:UiZoomBusy -or $script:CatalogLayoutBusy -or -not $script:CatalogGrid -or -not $script:CatalogViewport -or -not $script:CatalogContent -or -not $script:CatalogHScroll -or -not $script:CatalogVScroll){return}
+  if($script:CatalogGrid.ClientSize.Width -lt 2 -or $script:CatalogGrid.ClientSize.Height -lt 2){return}
+  $scrollX=$script:CatalogHScroll.Value;$scrollY=$script:CatalogVScroll.Value
+  $script:CatalogLayoutBusy=$true
   $script:CatalogContent.SuspendLayout()
-  $script:CatalogTilePositions=@{}
-  foreach($tile in $script:CatalogContent.Controls) {
-    if(-not $tile.Tag){continue}
-    $tile.Size=New-Object System.Drawing.Size($tileWidth,$tileHeight)
-    $column=$tileIndex%$columns;$row=[int][Math]::Floor($tileIndex/[double]$columns)
-    $position=New-Object System.Drawing.Point((6+$column*$cellWidth),(6+$row*$rowHeight))
-    $script:CatalogTilePositions[[string]$tile.Tag.Key]=$position
-    $tile.Location=$position
-    $tileIndex++
-  }
-  $rows=[Math]::Max(1,[int][Math]::Ceiling($tileIndex/[double]$columns))
-  $contentWidth=6+($columns*$cellWidth)-6;$contentHeight=6+($rows*$rowHeight)-8
-  $script:CatalogContent.Location=New-Object System.Drawing.Point(0,0);$script:CatalogContent.Size=New-Object System.Drawing.Size($contentWidth,$contentHeight)
-  $script:CatalogHScroll.Minimum=0;$script:CatalogHScroll.SmallChange=[Math]::Max(1,$cellWidth);$script:CatalogHScroll.LargeChange=[Math]::Max(1,$viewportWidth);$script:CatalogHScroll.Maximum=[Math]::Max(0,$contentWidth-1)
-  $script:CatalogVScroll.Minimum=0;$script:CatalogVScroll.SmallChange=[Math]::Max(1,$rowHeight);$script:CatalogVScroll.LargeChange=[Math]::Max(1,$viewportHeight);$script:CatalogVScroll.Maximum=[Math]::Max(0,$contentHeight-1)
-  $maxX=[Math]::Max(0,$script:CatalogHScroll.Maximum-$script:CatalogHScroll.LargeChange+1);$maxY=[Math]::Max(0,$script:CatalogVScroll.Maximum-$script:CatalogVScroll.LargeChange+1)
-  $script:CatalogHScroll.Enabled=($maxX -gt 0);$script:CatalogVScroll.Enabled=($maxY -gt 0)
-  if($script:CatalogHScrollTrack){$script:CatalogHScrollTrack.Visible=$true;$script:CatalogHScrollTrack.Enabled=($maxX -gt 0);if($maxX -gt 0){$script:CatalogHScrollTrack.Cursor=[System.Windows.Forms.Cursors]::Hand}else{$script:CatalogHScrollTrack.Cursor=[System.Windows.Forms.Cursors]::Default}}
-  $script:CatalogVScroll.BringToFront();if($script:CatalogHScrollTrack){$script:CatalogHScrollTrack.BringToFront()}
-  $script:CatalogContent.ResumeLayout($true)
+  try {
+    $barWidth=[System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth
+    $viewWidth=[Math]::Max(1,($script:CatalogGrid.ClientSize.Width-$barWidth))
+    $viewHeight=[Math]::Max(1,$script:CatalogGrid.ClientSize.Height)
+    $script:CatalogViewport.Bounds=New-Object System.Drawing.Rectangle(0,0,$viewWidth,$viewHeight)
+    $script:CatalogVScroll.Bounds=New-Object System.Drawing.Rectangle($viewWidth,0,$barWidth,$viewHeight)
+    $scale=$script:CatalogZoom*$script:AppZoom/10000.0
+    $gap=[Math]::Max(5,[int][Math]::Round(8*$scale))
+    $tileHeight=[Math]::Max(34,[int][Math]::Round(48*$scale))
+    $desiredWidth=[Math]::Max(96,[int][Math]::Round(160*$scale))
+    $contentWidth=[Math]::Max($viewWidth,($desiredWidth+2*$gap))
+    $columns=[Math]::Max(1,[int][Math]::Floor(($contentWidth-$gap)/[double]($desiredWidth+$gap)))
+    $tileWidth=[Math]::Max(1,[int][Math]::Floor(($contentWidth-($columns+1)*$gap)/[double]$columns))
+    $rowHeight=$tileHeight+$gap
+    $count=$script:CatalogContent.Controls.Count
+    $rows=[Math]::Max(1,[int][Math]::Ceiling($count/[double]$columns))
+    $contentHeight=[Math]::Max($viewHeight,($gap+$rows*$rowHeight))
+    $script:CatalogContent.Size=New-Object System.Drawing.Size($contentWidth,$contentHeight)
+    $iconSize=[Math]::Max(16,[int][Math]::Round(24*$scale))
+    $fontSize=[single][Math]::Max(7,[Math]::Round(9*$scale,1))
+    if(-not $script:CatalogTileFonts){$script:CatalogTileFonts=@{}}
+    $fontKey=[string]$fontSize
+    if(-not $script:CatalogTileFonts.ContainsKey($fontKey)) {
+      $script:CatalogTileFonts[$fontKey]=New-Object System.Drawing.Font('Segoe UI',$fontSize)
+    }
+    $tileFont=$script:CatalogTileFonts[$fontKey]
+    $index=0
+    foreach($tile in $script:CatalogContent.Controls) {
+      if(-not $tile.Tag){continue}
+      $column=$index % $columns;$row=[int][Math]::Floor($index/[double]$columns)
+      $bounds=New-Object System.Drawing.Rectangle(($gap+$column*($tileWidth+$gap)),($gap+$row*$rowHeight),$tileWidth,$tileHeight)
+      if($tile.Bounds -ne $bounds){$tile.Bounds=$bounds}
+      if($tile.Font -ne $tileFont){$tile.Font=$tileFont}
+      if($tile.Image -and ($tile.Image.Width -ne $iconSize -or $tile.Image.Height -ne $iconSize)) {
+        $oldImage=$tile.Image
+        $tile.Image=New-Object System.Drawing.Bitmap($oldImage,$iconSize,$iconSize)
+        $oldImage.Dispose()
+      }
+      $index++
+    }
+    $script:CatalogHScroll.Minimum=0;$script:CatalogHScroll.Maximum=[Math]::Max(0,($contentWidth-1))
+    $script:CatalogHScroll.LargeChange=[Math]::Max(1,$viewWidth);$script:CatalogHScroll.SmallChange=[Math]::Max(1,$tileWidth)
+    $script:CatalogVScroll.Minimum=0;$script:CatalogVScroll.Maximum=[Math]::Max(0,($contentHeight-1))
+    $script:CatalogVScroll.LargeChange=[Math]::Max(1,$viewHeight);$script:CatalogVScroll.SmallChange=[Math]::Max(1,$rowHeight)
+    $script:CatalogHScroll.Enabled=($contentWidth -gt $viewWidth)
+    $script:CatalogVScroll.Enabled=($contentHeight -gt $viewHeight)
+    if($script:CatalogHScrollTrack) {
+      $script:CatalogHScrollTrack.Visible=$true;$script:CatalogHScrollTrack.Enabled=($contentWidth -gt $viewWidth)
+      if($script:CatalogHScrollTrack.Enabled){$script:CatalogHScrollTrack.Cursor=[System.Windows.Forms.Cursors]::Hand}
+      else{$script:CatalogHScrollTrack.Cursor=[System.Windows.Forms.Cursors]::Default}
+      $script:CatalogHScrollTrack.Invalidate()
+    }
+    $script:CatalogVScroll.BringToFront()
+  } finally {$script:CatalogContent.ResumeLayout($false);$script:CatalogLayoutBusy=$false}
   Set-CatalogGridScroll $scrollX $scrollY
 }
 function Render-AppCatalog {
@@ -1128,12 +1330,32 @@ $iconPath=Join-Path $PSScriptRoot 'assets\ybx.ico'
 if(-not (Test-Path -LiteralPath $iconPath)) { $iconPath=Join-Path $env:TEMP 'Tweak-ybx.ico' }
 if(Test-Path -LiteralPath $iconPath) { try { $script:Form.Icon=New-Object System.Drawing.Icon($iconPath) } catch {} }
 if(Test-Path -LiteralPath $logoPath) {
-  $logoImage=New-Object System.Windows.Forms.PictureBox
-  $logoImage.Location=New-Object System.Drawing.Point(24,20);$logoImage.Size=New-Object System.Drawing.Size(64,64)
-  $logoImage.SizeMode=[System.Windows.Forms.PictureBoxSizeMode]::Zoom;$logoImage.BackColor=[System.Drawing.Color]::Transparent
+  $logoImage=New-Object System.Windows.Forms.Panel
+  $logoImage.Location=New-Object System.Drawing.Point(24,18);$logoImage.Size=New-Object System.Drawing.Size(68,68)
+  $logoImage.BackColor=[System.Drawing.Color]::Transparent
   $logoStream=[System.IO.File]::OpenRead($logoPath)
-  try { $sourceImage=[System.Drawing.Image]::FromStream($logoStream);$logoImage.Image=New-Object System.Drawing.Bitmap($sourceImage);$sourceImage.Dispose() }
-  finally { $logoStream.Dispose() }
+  try {
+    $sourceImage=[System.Drawing.Image]::FromStream($logoStream)
+    try {
+      $sharpLogo=New-Object System.Drawing.Bitmap(192,192,[System.Drawing.Imaging.PixelFormat]::Format32bppPArgb)
+      $logoGraphics=[System.Drawing.Graphics]::FromImage($sharpLogo)
+      try {
+        $logoGraphics.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $logoGraphics.PixelOffsetMode=[System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+        $logoGraphics.DrawImage($sourceImage,0,0,192,192)
+      } finally {$logoGraphics.Dispose()}
+      $logoImage.Tag=$sharpLogo
+    } finally {$sourceImage.Dispose()}
+  } finally {$logoStream.Dispose()}
+  $logoImage.Add_Paint({
+    param($sender,$eventArgs)
+    if($sender.Tag -is [System.Drawing.Image]) {
+      $eventArgs.Graphics.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+      $eventArgs.Graphics.PixelOffsetMode=[System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+      $eventArgs.Graphics.DrawImage($sender.Tag,$sender.ClientRectangle)
+    }
+  })
+  $logoImage.Add_Disposed({param($sender,$eventArgs) if($sender.Tag -is [System.Drawing.Image]){$sender.Tag.Dispose();$sender.Tag=$null}})
   $header.Controls.Add($logoImage)
 }
 $subtitle=New-Object System.Windows.Forms.Label
@@ -1146,7 +1368,8 @@ $header.Controls.Add($script:PrivilegeBadge)
 $tabs=New-Object System.Windows.Forms.TabControl
 $tabs.Location=New-Object System.Drawing.Point(18,130);$tabs.Size=New-Object System.Drawing.Size(1128,602);$tabs.Anchor='Top,Bottom,Left,Right'
 $tabs.Font=New-Object System.Drawing.Font('Segoe UI',9)
-$tabs.DrawMode=[System.Windows.Forms.TabDrawMode]::OwnerDrawFixed;$tabs.SizeMode=[System.Windows.Forms.TabSizeMode]::Fixed;$tabs.ItemSize=New-Object System.Drawing.Size(78,27)
+$tabs.Multiline=$true
+$tabs.DrawMode=[System.Windows.Forms.TabDrawMode]::OwnerDrawFixed;$tabs.SizeMode=[System.Windows.Forms.TabSizeMode]::Fixed;$tabs.ItemSize=New-Object System.Drawing.Size(120,34)
 $script:TabFont=New-Object System.Drawing.Font('Segoe UI',8.5)
 $script:TabSelectedFont=New-Object System.Drawing.Font('Segoe UI Semibold',8.5,[System.Drawing.FontStyle]::Bold)
 $script:BaseTabFont=$script:TabFont;$script:BaseTabSelectedFont=$script:TabSelectedFont
@@ -1157,9 +1380,29 @@ $tabs.Add_DrawItem({
   $color=[Drawing.Color]::FromArgb(45,57,74);if($selected){$color=[Drawing.Color]::FromArgb(37,99,170)}
   $brush=New-Object Drawing.SolidBrush($color);$eventArgs.Graphics.FillRectangle($brush,$rect);$brush.Dispose()
   $font=$script:TabFont;if($selected){$font=$script:TabSelectedFont}
-  $flags=[System.Windows.Forms.TextFormatFlags]::HorizontalCenter -bor [System.Windows.Forms.TextFormatFlags]::VerticalCenter -bor [System.Windows.Forms.TextFormatFlags]::SingleLine -bor [System.Windows.Forms.TextFormatFlags]::EndEllipsis
-  [System.Windows.Forms.TextRenderer]::DrawText($eventArgs.Graphics,[string]$page.Text,$font,$rect,[Drawing.Color]::FromArgb(240,244,250),$flags)
+  $iconSize=[Math]::Max(16,[int]($rect.Height*0.64))
+  $glyph=Get-UiGlyphImage ([string]$page.Text) $iconSize
+  $eventArgs.Graphics.DrawImageUnscaled($glyph,($rect.X+5),($rect.Y+[int](($rect.Height-$iconSize)/2)))
+  $textRect=New-Object System.Drawing.Rectangle(($rect.X+$iconSize+11),$rect.Y,[Math]::Max(10,($rect.Width-$iconSize-15)),$rect.Height)
+  $flags=[System.Windows.Forms.TextFormatFlags]::Left -bor [System.Windows.Forms.TextFormatFlags]::VerticalCenter -bor [System.Windows.Forms.TextFormatFlags]::SingleLine -bor [System.Windows.Forms.TextFormatFlags]::EndEllipsis
+  [System.Windows.Forms.TextRenderer]::DrawText($eventArgs.Graphics,[string]$page.Text,$font,$textRect,[Drawing.Color]::FromArgb(240,244,250),$flags)
 })
+function Set-TabHeaderLayout {
+  if(-not $tabs -or $tabs.ClientSize.Width -lt 100){return}
+  $scale=1.0;if($script:AppZoom){$scale=$script:AppZoom/100.0}
+  $count=[Math]::Max(1,$tabs.TabPages.Count)
+  $usable=[Math]::Max(100,$tabs.ClientSize.Width-16)
+  $minimum=[int][Math]::Round(112*$scale)
+  $maximumPerRow=[Math]::Max(1,[int][Math]::Floor($usable/[double]$minimum))
+  $rowCount=[Math]::Max(1,[int][Math]::Ceiling($count/[double]$maximumPerRow))
+  $perRow=[Math]::Max(1,[int][Math]::Ceiling($count/[double]$rowCount))
+  $width=[Math]::Max(50,[int][Math]::Floor($usable/[double]$perRow))
+  $height=[Math]::Max(27,[int][Math]::Round(34*$scale))
+  if($tabs.ItemSize.Width -ne $width -or $tabs.ItemSize.Height -ne $height) {
+    $tabs.ItemSize=New-Object System.Drawing.Size($width,$height)
+  }
+}
+$tabs.Add_SizeChanged({Set-TabHeaderLayout})
 $script:Form.Controls.Add($tabs)
 function New-Tab([string]$Name) {
   $page=New-Object System.Windows.Forms.TabPage
@@ -1169,30 +1412,47 @@ function New-Tab([string]$Name) {
 }
 function Save-AppZoomMetrics($Parent) {
   foreach($control in $Parent.Controls) {
-    if($control -eq $script:CatalogHScroll -or $control -eq $script:CatalogVScroll -or $control -eq $script:CatalogHScrollTrack){continue}
+    if($control -eq $script:CatalogGrid -or $control -eq $script:CatalogHScroll -or $control -eq $script:CatalogVScroll -or $control -eq $script:CatalogHScrollTrack){continue}
     $columns=@();if($control -is [System.Windows.Forms.ListView]){foreach($column in $control.Columns){$columns+=@([int]$column.Width)}}
     [void]$script:AppZoomMetrics.Add(@{Control=$control;Bounds=$control.Bounds;Font=$control.Font;Padding=$control.Padding;Margin=$control.Margin;Columns=$columns})
     if($control -ne $script:CatalogGrid){Save-AppZoomMetrics $control}
   }
 }
 function Set-AppZoom([int]$Delta) {
-  $newZoom=[Math]::Max(80,[Math]::Min(130,$script:AppZoom+$Delta));if($newZoom -eq $script:AppZoom){return}
-  $factor=$newZoom/100.0;$script:AppZoom=$newZoom
-  foreach($metric in $script:AppZoomMetrics) {
-    $control=$metric.Control;if($control.IsDisposed){continue}
-    if($control.Dock -eq [System.Windows.Forms.DockStyle]::None) {
-      $b=$metric.Bounds
-      $control.Bounds=New-Object System.Drawing.Rectangle([int][Math]::Round($b.X*$factor),[int][Math]::Round($b.Y*$factor),[Math]::Max(16,[int][Math]::Round($b.Width*$factor)),[Math]::Max(16,[int][Math]::Round($b.Height*$factor)))
+  $newZoom=[Math]::Max(70,[Math]::Min(130,$script:AppZoom+$Delta))
+  if($newZoom -eq $script:AppZoom -or $script:UiZoomBusy){return}
+  $factor=$newZoom/100.0;$script:AppZoom=$newZoom;$script:UiZoomBusy=$true
+  foreach($page in $tabs.TabPages){$page.SuspendLayout()}
+  $tabs.SuspendLayout()
+  try {
+    foreach($metric in $script:AppZoomMetrics) {
+      $control=$metric.Control;if($control.IsDisposed){continue}
+      if($control.Dock -eq [System.Windows.Forms.DockStyle]::None) {
+        $b=$metric.Bounds
+        $control.Bounds=New-Object System.Drawing.Rectangle([int][Math]::Round($b.X*$factor),[int][Math]::Round($b.Y*$factor),[Math]::Max(16,[int][Math]::Round($b.Width*$factor)),[Math]::Max(16,[int][Math]::Round($b.Height*$factor)))
+      }
+      $baseFont=$metric.Font
+      if($baseFont -and $control.Font.Size -ne [single]($baseFont.Size*$factor)) {
+        $control.Font=New-Object System.Drawing.Font($baseFont.FontFamily,[single]($baseFont.Size*$factor),$baseFont.Style,$baseFont.Unit)
+      }
+      if($control -is [System.Windows.Forms.ListView] -and $metric.Columns.Count -eq $control.Columns.Count) {
+        for($i=0;$i -lt $control.Columns.Count;$i++) {
+          $control.Columns[$i].Width=[Math]::Max(24,[int][Math]::Round($metric.Columns[$i]*$factor))
+        }
+      }
     }
-    $baseFont=$metric.Font
-    if($baseFont -and $control.Font.Size -ne [single]($baseFont.Size*$factor)){$control.Font=New-Object System.Drawing.Font($baseFont.FontFamily,[single]($baseFont.Size*$factor),$baseFont.Style,$baseFont.Unit)}
-    if($control -is [System.Windows.Forms.ListView] -and $metric.Columns.Count -eq $control.Columns.Count){for($i=0;$i -lt $control.Columns.Count;$i++){$control.Columns[$i].Width=[Math]::Max(24,[int][Math]::Round($metric.Columns[$i]*$factor))}}
+    if($script:BaseTabFont){$script:TabFont=New-Object System.Drawing.Font($script:BaseTabFont.FontFamily,[single]($script:BaseTabFont.Size*$factor),$script:BaseTabFont.Style,$script:BaseTabFont.Unit)}
+    if($script:BaseTabSelectedFont){$script:TabSelectedFont=New-Object System.Drawing.Font($script:BaseTabSelectedFont.FontFamily,[single]($script:BaseTabSelectedFont.Size*$factor),$script:BaseTabSelectedFont.Style,$script:BaseTabSelectedFont.Unit)}
+  } finally {
+    foreach($page in $tabs.TabPages){$page.ResumeLayout($false)}
+    $tabs.ResumeLayout($true)
+    $script:UiZoomBusy=$false
   }
-  if($script:BaseTabFont){$script:TabFont=New-Object System.Drawing.Font($script:BaseTabFont.FontFamily,[single]($script:BaseTabFont.Size*$factor),$script:BaseTabFont.Style,$script:BaseTabFont.Unit)}
-  if($script:BaseTabSelectedFont){$script:TabSelectedFont=New-Object System.Drawing.Font($script:BaseTabSelectedFont.FontFamily,[single]($script:BaseTabSelectedFont.Size*$factor),$script:BaseTabSelectedFont.Style,$script:BaseTabSelectedFont.Unit)}
-  if($tabs){$tabs.ItemSize=New-Object System.Drawing.Size([Math]::Max(58,[int][Math]::Round(78*$factor)),[Math]::Max(22,[int][Math]::Round(27*$factor)));$tabs.Invalidate()}
+  if($tabs){Set-TabHeaderLayout;$tabs.Invalidate()}
   if($script:UIZoomLabel){$script:UIZoomLabel.Text=('{0}%' -f $newZoom)}
-  if($script:CatalogGrid){Set-CatalogGridResponsiveWidth;Render-AppCatalog;Set-CatalogGridLayout}
+  if($script:DashboardCards){Update-OverviewLayout}
+  if($script:SystemGroups){Update-SystemPageLayout}
+  if($script:CatalogGrid){Update-InstallPageLayout}
 }
 $script:UIZoomOut=New-Button '-' 0 0 32;$script:UIZoomOut.Size=New-Object System.Drawing.Size(32,28);$script:UIZoomOut.Anchor='Top,Right'
 $script:UIZoomLabel=New-Label '100%' 0 0 44 28 9;$script:UIZoomLabel.TextAlign=[System.Drawing.ContentAlignment]::MiddleCenter;$script:UIZoomLabel.Anchor='Top,Right'
@@ -1207,20 +1467,38 @@ Set-AppZoomControlLayout
 $script:UIZoomOut.Add_Click({Set-AppZoom -10})
 $script:UIZoomIn.Add_Click({Set-AppZoom 10})
 $overviewTab=New-Tab 'Overview'
-$overviewTab.Controls.Add((New-Label 'Your Windows dashboard' 24 20 800 34 16))
-$overviewTab.Controls.Add((New-Label 'Review basic device information before applying changes.' 24 55 900 32 10))
+$script:DashboardHeading=New-Label 'Your Windows dashboard' 24 20 800 34 16
+$script:DashboardHeading.ForeColor=[System.Drawing.Color]::FromArgb(232,240,251)
+$script:DashboardHeading.Font=New-Object System.Drawing.Font('Segoe UI Semibold',16,[System.Drawing.FontStyle]::Bold)
+$overviewTab.Controls.Add($script:DashboardHeading)
+$script:DashboardDescription=New-Label 'Review basic device information before applying changes.' 24 55 900 32 10
+$script:DashboardDescription.ForeColor=[System.Drawing.Color]::FromArgb(163,180,201)
+$overviewTab.Controls.Add($script:DashboardDescription)
 $script:DashboardLabels=@{}
+$script:DashboardCards=New-Object System.Collections.ArrayList
 function New-InfoCard([string]$Caption,[string]$Key,[int]$X,[int]$Y,[int]$Width=320) {
   $panel=New-Object System.Windows.Forms.Panel
   $panel.Location=New-Object System.Drawing.Point($X,$Y);$panel.Size=New-Object System.Drawing.Size($Width,112)
   $panel.BackColor=[System.Drawing.Color]::FromArgb(31,39,52)
-  $cap=New-Label $Caption 16 13 ($Width-32) 24 9
-  $cap.ForeColor=[System.Drawing.Color]::FromArgb(144,164,190)
-  $value=New-Label 'Loading...' 16 42 ($Width-32) 52 13
+  $panel.Add_Paint({
+    param($sender,$eventArgs)
+    $border=New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(51,67,88),1)
+    try {$eventArgs.Graphics.DrawRectangle($border,0,0,($sender.ClientSize.Width-1),($sender.ClientSize.Height-1))}
+    finally {$border.Dispose()}
+  })
+  $picture=New-Object System.Windows.Forms.PictureBox
+  $picture.Location=New-Object System.Drawing.Point(15,14);$picture.Size=New-Object System.Drawing.Size(36,36)
+  $picture.SizeMode=[System.Windows.Forms.PictureBoxSizeMode]::Zoom;$picture.BackColor=$panel.BackColor
+  $glyphKey=$Key;if($Key -eq 'Apps'){$glyphKey='AppsCount'};if($Key -eq 'Startup'){$glyphKey='Startup'}
+  $picture.Image=Get-UiGlyphImage $glyphKey 36
+  $cap=New-Label $Caption 62 18 ($Width-76) 25 10
+  $cap.ForeColor=[System.Drawing.Color]::FromArgb(158,180,207)
+  $value=New-Label 'Loading...' 16 58 ($Width-32) 46 13
   $value.Font=New-Object System.Drawing.Font('Segoe UI Semibold',13,[System.Drawing.FontStyle]::Bold)
   $value.ForeColor=[System.Drawing.Color]::White
-  $panel.Controls.Add($cap);$panel.Controls.Add($value)
+  $panel.Controls.AddRange([System.Windows.Forms.Control[]]@($picture,$cap,$value))
   $script:DashboardLabels[$Key]=$value
+  [void]$script:DashboardCards.Add(@{Panel=$panel;Picture=$picture;Caption=$cap;Value=$value;Glyph=$glyphKey})
   $overviewTab.Controls.Add($panel)
 }
 [void](New-InfoCard 'Windows' 'Windows' 24 105 330)
@@ -1232,7 +1510,43 @@ function New-InfoCard([string]$Caption,[string]$Key,[int]$X,[int]$Y,[int]$Width=
 [void](New-InfoCard 'Graphics card' 'GPU' 24 365 330)
 $refreshDashboard=New-Button 'Refresh dashboard' 24 484 190
 $overviewTab.Controls.Add($refreshDashboard)
-$overviewTab.Controls.Add((New-Label -Text 'The dashboard reads local Windows information only. It does not send a report. Thanks for using Tweak ybx.' -X 24 -Y 530 -Width 1000 -Height 40 -Size 9))
+$script:DashboardFootnote=New-Label -Text 'The dashboard reads local Windows information only. It does not send a report. Thanks for using Tweak ybx.' -X 24 -Y 530 -Width 1000 -Height 40 -Size 9
+$script:DashboardFootnote.ForeColor=[System.Drawing.Color]::FromArgb(163,180,201)
+$overviewTab.Controls.Add($script:DashboardFootnote)
+function Update-OverviewLayout {
+  if($script:UiZoomBusy -or $script:OverviewLayoutBusy -or -not $overviewTab -or -not $script:DashboardCards.Count){return}
+  $scale=1.0;if($script:AppZoom){$scale=$script:AppZoom/100.0}
+  $margin=[int](24*$scale);$gap=[int](12*$scale);$cardHeight=[int](112*$scale)
+  $available=$overviewTab.ClientSize.Width-2*$margin-18
+  if($available -lt 180){return}
+  $columns=[Math]::Max(1,[Math]::Min(4,[int][Math]::Floor(($available+$gap)/(245*$scale+$gap))))
+  $rows=[int][Math]::Ceiling($script:DashboardCards.Count/[double]$columns)
+  $index=0
+  $script:OverviewLayoutBusy=$true
+  $overviewTab.SuspendLayout()
+  try {
+    for($row=0;$row -lt $rows;$row++) {
+      $inRow=[int][Math]::Floor($script:DashboardCards.Count/[double]$rows)
+      if($row -lt ($script:DashboardCards.Count % $rows)){$inRow++}
+      $width=[int][Math]::Floor(($available-($inRow-1)*$gap)/[double]$inRow)
+      for($col=0;$col -lt $inRow;$col++) {
+        $card=$script:DashboardCards[$index];$index++
+        $x=$margin+$col*($width+$gap);$y=[int](99*$scale)+$row*($cardHeight+$gap)
+        $card.Panel.Bounds=New-Object System.Drawing.Rectangle($x,$y,$width,$cardHeight)
+        $glyphSize=[Math]::Max(18,[int](36*$scale))
+        $card.Picture.Image=Get-UiGlyphImage $card.Glyph $glyphSize
+        $card.Picture.Bounds=New-Object System.Drawing.Rectangle([int](15*$scale),[int](14*$scale),$glyphSize,$glyphSize)
+        $card.Caption.Bounds=New-Object System.Drawing.Rectangle([int](62*$scale),[int](17*$scale),[Math]::Max(20,($width-[int](76*$scale))),[int](28*$scale))
+        $card.Value.Bounds=New-Object System.Drawing.Rectangle([int](16*$scale),[int](57*$scale),[Math]::Max(20,($width-[int](32*$scale))),[int](48*$scale))
+      }
+    }
+    $bottom=[int](99*$scale)+$rows*($cardHeight+$gap)
+    $refreshDashboard.Location=New-Object System.Drawing.Point($margin,($bottom+[int](4*$scale)))
+    $script:DashboardFootnote.Location=New-Object System.Drawing.Point($margin,($bottom+[int](48*$scale)))
+    $script:DashboardFootnote.Width=[Math]::Max(100,$available)
+  } finally {$overviewTab.ResumeLayout($false);$script:OverviewLayoutBusy=$false}
+}
+$overviewTab.Add_SizeChanged({Update-OverviewLayout})
 function Update-DashboardCounts {
   if($script:DashboardLabels.Apps){$script:DashboardLabels.Apps.Text=[string]@($script:AppEntries).Count}
   if($script:DashboardLabels.Startup){$script:DashboardLabels.Startup.Text=[string]@($script:StartupEntries | Where-Object {$_.Enabled}).Count}
@@ -1245,7 +1559,8 @@ function Update-Dashboard {
 $refreshDashboard.Add_Click({if(Confirm-Action 'Refresh dashboard' 'Reads Windows version, CPU, graphics card, memory, installed app count, startup count, and free space. It does not change settings.') {Update-Dashboard;Set-Status 'Dashboard refreshed.'}})
 
 $installTab=New-Tab 'Install'
-$installTab.Controls.Add((New-Label 'Browse the app catalog. Select cards for package actions. Publisher icons load as cards appear; initials are used if unavailable.' 18 10 1030 28 10))
+$script:CatalogIntroLabel=New-Label 'Browse apps and select them for package actions.' 20 10 800 28 10
+$installTab.Controls.Add($script:CatalogIntroLabel)
 $script:CatalogPath=Join-Path $PSScriptRoot 'app-catalog.json'
 if(-not (Test-Path -LiteralPath $script:CatalogPath)){$script:CatalogPath=Join-Path $env:TEMP 'Tweak-ybx-app-catalog.json'}
 $script:Catalog=@()
@@ -1282,33 +1597,77 @@ $script:CatalogZoomOutButton.Size=New-Object System.Drawing.Size(26,26);$script:
 $script:CatalogZoomLabel=New-Label '100%' 0 48 40 20 8
 $script:CatalogZoomInButton=New-Button '+' 0 42 26;$script:CatalogZoomInButton.Size=New-Object System.Drawing.Size(26,26)
 foreach($zoomControl in @($script:CatalogZoomOutButton,$script:CatalogZoomLabel,$script:CatalogZoomInButton)){$zoomControl.Anchor='Top,Left';$installTab.Controls.Add($zoomControl)}
-function Set-CatalogZoomControlLayout {
-  if(-not $script:CatalogZoomOutButton){return}
-  $zoomX=[Math]::Max(0,$installTab.ClientSize.Width-104)
-  $script:CatalogZoomOutButton.Location=New-Object System.Drawing.Point($zoomX,43)
-  $script:CatalogZoomLabel.Location=New-Object System.Drawing.Point(($zoomX+30),47)
-  $script:CatalogZoomInButton.Location=New-Object System.Drawing.Point(($zoomX+74),43)
-  $script:CatalogResultsLabel.Width=[Math]::Max(120,($zoomX-404))
+function Request-InstallPageLayout {
+  if($script:UiZoomBusy -or $script:InstallLayoutBusy -or -not $script:InstallLayoutTimer){return}
+  $script:InstallLayoutTimer.Stop()
+  $script:InstallLayoutTimer.Start()
 }
+function Update-InstallPageLayout {
+  if($script:UiZoomBusy -or $script:InstallLayoutBusy -or -not $installTab -or -not $script:CatalogViewport -or -not $script:CatalogVScroll -or -not $script:CatalogHScrollTrack -or -not $actionPanel -or -not $categoryFlow){return}
+  if($installTab.ClientSize.Width -lt 240 -or $installTab.ClientSize.Height -lt 100){return}
+  $scale=1.0;if($script:AppZoom){$scale=$script:AppZoom/100.0}
+  $margin=[int](20*$scale);$gap=[Math]::Max(5,[int](10*$scale))
+  $available=[Math]::Max(100,($installTab.ClientSize.Width-2*$margin-18))
+  $script:InstallLayoutBusy=$true
+  $installTab.SuspendLayout()
+  try {
+    $script:CatalogIntroLabel.Bounds=New-Object System.Drawing.Rectangle($margin,[int](10*$scale),$available,[int](30*$scale))
+    $searchWidth=[int][Math]::Min(360*$scale,[Math]::Max(120*$scale,($available*0.32)))
+    $zoomButton=[Math]::Max(22,[int](26*$scale));$zoomLabel=[Math]::Max(34,[int](40*$scale))
+    $zoomWidth=2*$zoomButton+$zoomLabel+[int](8*$scale)
+    $zoomX=$margin+$available-$zoomWidth
+    $toolbarY=[int](45*$scale);$toolbarHeight=[Math]::Max(23,[int](28*$scale))
+    $script:CatalogSearch.Bounds=New-Object System.Drawing.Rectangle($margin,$toolbarY,$searchWidth,$toolbarHeight)
+    $resultX=$margin+$searchWidth+$gap
+    $script:CatalogResultsLabel.Bounds=New-Object System.Drawing.Rectangle($resultX,$toolbarY,([Math]::Max(10,($zoomX-$resultX-$gap))),$toolbarHeight)
+    $script:CatalogZoomOutButton.Bounds=New-Object System.Drawing.Rectangle($zoomX,$toolbarY,$zoomButton,$zoomButton)
+    $script:CatalogZoomLabel.Bounds=New-Object System.Drawing.Rectangle(($zoomX+$zoomButton+2),$toolbarY,$zoomLabel,$zoomButton)
+    $script:CatalogZoomLabel.TextAlign=[System.Drawing.ContentAlignment]::MiddleCenter
+    $script:CatalogZoomInButton.Bounds=New-Object System.Drawing.Rectangle(($zoomX+$zoomButton+$zoomLabel+4),$toolbarY,$zoomButton,$zoomButton)
+
+    $categoryY=[int](80*$scale);$categoryRows=1;$rowWidth=0;$rowHeight=1
+    foreach($button in $categoryFlow.Controls) {
+      $itemWidth=$button.Width+$button.Margin.Horizontal
+      $rowHeight=[Math]::Max($rowHeight,($button.Height+$button.Margin.Vertical))
+      if($rowWidth -gt 0 -and ($rowWidth+$itemWidth) -gt $available){$categoryRows++;$rowWidth=0}
+      $rowWidth+=$itemWidth
+    }
+    $categoryHeight=$categoryRows*$rowHeight+[int](4*$scale)
+    $categoryFlow.Anchor='None';$categoryFlow.AutoScroll=$false;$categoryFlow.WrapContents=$true
+    $categoryFlow.Bounds=New-Object System.Drawing.Rectangle($margin,$categoryY,$available,$categoryHeight)
+
+    $bodyY=$categoryY+$categoryHeight+$gap
+    $trackHeight=[Math]::Max(20,[int](22*$scale))
+    $bodyHeight=[Math]::Max(120,($installTab.ClientSize.Height-$bodyY-$margin))
+    $sideWidth=[Math]::Max(130,[int](185*$scale)+18)
+    $gridX=$margin+$sideWidth+$gap;$gridWidth=[Math]::Max(80,($available-$sideWidth-$gap))
+    $gridHeight=[Math]::Max(90,($bodyHeight-$trackHeight-[int](4*$scale)))
+    $actionPanel.Anchor='None';$actionPanel.AutoScroll=$true
+    $actionPanel.Bounds=New-Object System.Drawing.Rectangle($margin,$bodyY,$sideWidth,$bodyHeight)
+    $script:CatalogGrid.Anchor='None'
+    $script:CatalogGrid.Bounds=New-Object System.Drawing.Rectangle($gridX,$bodyY,$gridWidth,$gridHeight)
+    $script:CatalogHScrollTrack.Anchor='None'
+    $trackWidth=[Math]::Max(1,($gridWidth-[System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth))
+    $script:CatalogHScrollTrack.Bounds=New-Object System.Drawing.Rectangle($gridX,($bodyY+$gridHeight+[int](4*$scale)),$trackWidth,$trackHeight)
+    $script:CatalogViewport.Anchor='None';$script:CatalogVScroll.Anchor='None'
+    $script:CatalogHScrollTrack.BringToFront()
+  } finally {$installTab.ResumeLayout($false);$script:InstallLayoutBusy=$false}
+  Set-CatalogGridLayout
+}
+
 $script:CatalogZoomOutButton.Add_Click({Set-CatalogZoom -10})
 $script:CatalogZoomInButton.Add_Click({Set-CatalogZoom 10})
 $categoryFlow=New-Object System.Windows.Forms.FlowLayoutPanel
-$categoryFlow.Location=New-Object System.Drawing.Point(20,79);$categoryFlow.Size=New-Object System.Drawing.Size(1050,53);$categoryFlow.Anchor='Top,Left';$categoryFlow.WrapContents=$false;$categoryFlow.AutoScroll=$true;$categoryFlow.FlowDirection='LeftToRight'
+$categoryFlow.Location=New-Object System.Drawing.Point(20,79);$categoryFlow.Size=New-Object System.Drawing.Size(1050,40)
+$categoryFlow.Anchor='None';$categoryFlow.WrapContents=$true;$categoryFlow.AutoScroll=$false;$categoryFlow.FlowDirection='LeftToRight'
 $installTab.Controls.Add($categoryFlow)
-function Set-CatalogCategoryLayout {
-  if($categoryFlow){$categoryFlow.Width=[Math]::Max(240,[Math]::Min(1050,$installTab.ClientSize.Width-40))}
-}
-function Set-CatalogGridResponsiveWidth {
-  if(-not $script:CatalogGrid -or -not $installTab){return}
-  $targetWidth=[Math]::Max(240,$installTab.ClientSize.Width-$script:CatalogGrid.Left-20)
-  if($script:CatalogGrid.Width -ne $targetWidth){$script:CatalogGrid.Width=$targetWidth}
-}
-$installTab.Add_SizeChanged({Set-CatalogZoomControlLayout;Set-CatalogCategoryLayout;Set-CatalogGridResponsiveWidth})
-$script:Form.Add_SizeChanged({Set-CatalogZoomControlLayout;Set-CatalogCategoryLayout;Set-CatalogGridResponsiveWidth})
-$script:Form.Add_Shown({
-  Set-CatalogZoomControlLayout;Set-CatalogCategoryLayout;Set-CatalogGridResponsiveWidth
-  $null=$script:Form.BeginInvoke([Action]{Set-CatalogGridResponsiveWidth;Set-CatalogGridLayout;Load-VisibleCatalogIcons})
-})
+$script:InstallLayoutTimer=New-Object System.Windows.Forms.Timer
+$script:InstallLayoutTimer.Interval=140
+$script:InstallLayoutTimer.Add_Tick({$script:InstallLayoutTimer.Stop();Update-InstallPageLayout})
+$script:Form.Add_FormClosed({if($script:InstallLayoutTimer){$script:InstallLayoutTimer.Stop();$script:InstallLayoutTimer.Dispose()}})
+$installTab.Add_SizeChanged({Request-InstallPageLayout})
+$script:Form.Add_SizeChanged({Request-InstallPageLayout})
+$script:Form.Add_Shown({$null=$script:Form.BeginInvoke([Action]{Update-InstallPageLayout})})
 $script:CatalogCategoryButtons=@{}
 $script:CatalogCategories=@('All','Browsers','Communications','Development','Document','Games','Microsoft Tools','Multimedia Tools','Pro Tools','Selfhosted Tools','Utilities')
 foreach($category in $script:CatalogCategories) {
@@ -1353,7 +1712,7 @@ $script:CatalogGrid=New-Object System.Windows.Forms.Panel
 $script:CatalogGrid.Location=New-Object System.Drawing.Point(195,132);$script:CatalogGrid.Size=New-Object System.Drawing.Size(875,430);$script:CatalogGrid.Anchor='Top,Bottom,Left,Right'
 $script:CatalogGrid.AutoScroll=$false;$script:CatalogGrid.BackColor=[Drawing.Color]::FromArgb(23,28,37)
 $installTab.Controls.Add($script:CatalogGrid)
-Set-CatalogGridResponsiveWidth
+Request-InstallPageLayout
 $script:CatalogViewport=New-Object System.Windows.Forms.Panel
 $script:CatalogViewport.Location=New-Object System.Drawing.Point(0,0);$script:CatalogViewport.Size=$script:CatalogGrid.ClientSize;$script:CatalogViewport.Anchor='Top,Bottom,Left,Right';$script:CatalogViewport.BackColor=[Drawing.Color]::FromArgb(23,28,37)
 $script:CatalogGrid.Controls.Add($script:CatalogViewport)
@@ -1392,14 +1751,14 @@ $script:CatalogHScrollTrack.Add_MouseMove({
 $script:CatalogHScrollTrack.Add_MouseUp({$script:CatalogScrollDrag=$false;$script:CatalogHScrollTrack.Capture=$false;$script:CatalogHScrollTrack.Invalidate()})
 $script:CatalogVScroll=New-Object System.Windows.Forms.VScrollBar
 $script:CatalogVScroll.Visible=$true;$script:CatalogVScroll.BackColor=[Drawing.Color]::FromArgb(45,57,74);$script:CatalogGrid.Controls.Add($script:CatalogVScroll)
-$script:CatalogHScroll.Add_ValueChanged({Apply-CatalogGridScroll;Load-VisibleCatalogIcons;if($script:CatalogHScrollTrack){$script:CatalogHScrollTrack.Invalidate()}})
-$script:CatalogVScroll.Add_ValueChanged({Apply-CatalogGridScroll;Load-VisibleCatalogIcons})
+$script:CatalogHScroll.Add_ValueChanged({if($script:CatalogScrollBusy -or $script:CatalogLayoutBusy){return};Apply-CatalogGridScroll;Load-VisibleCatalogIcons;if($script:CatalogHScrollTrack){$script:CatalogHScrollTrack.Invalidate()}})
+$script:CatalogVScroll.Add_ValueChanged({if($script:CatalogScrollBusy -or $script:CatalogLayoutBusy){return};Apply-CatalogGridScroll;Load-VisibleCatalogIcons})
 $script:CatalogHScroll.Add_MouseWheel({param($sender,$eventArgs)Invoke-CatalogWheel $sender $eventArgs})
 $script:CatalogVScroll.Add_MouseWheel({param($sender,$eventArgs)Invoke-CatalogWheel $sender $eventArgs})
 $script:CatalogViewport.Add_MouseWheel({param($sender,$eventArgs)Invoke-CatalogWheel $sender $eventArgs})
 $script:CatalogContent.Add_MouseWheel({param($sender,$eventArgs)Invoke-CatalogWheel $sender $eventArgs})
 $script:CatalogGrid.Add_MouseWheel({param($sender,$eventArgs)Invoke-CatalogWheel $sender $eventArgs})
-$script:CatalogGrid.Add_SizeChanged({Set-CatalogGridLayout;Load-VisibleCatalogIcons})
+$script:CatalogGrid.Add_SizeChanged({Request-InstallPageLayout})
 $script:CatalogTips=New-Object System.Windows.Forms.ToolTip
 $script:CatalogTips.AutoPopDelay=12000;$script:CatalogTips.InitialDelay=450;$script:CatalogTips.ReshowDelay=100
 $script:CatalogSearch.Add_TextChanged({$script:CatalogRenderTimer.Stop();$script:CatalogRenderTimer.Start()})
@@ -1432,7 +1791,7 @@ $updateSelectedButton.Add_Click({Start-CatalogPackageJob 'Upgrade' @($script:Cat
 $uninstallSelectedButton.Add_Click({Start-CatalogPackageJob 'Uninstall' @($script:CatalogSelected.Values) $script:CatalogManager})
 $upgradeAllButton.Add_Click({Start-CatalogPackageJob 'UpgradeAll' @() $script:CatalogManager})
 Render-AppCatalog
-$tabs.Add_SelectedIndexChanged({if($tabs.SelectedTab -eq $installTab){Load-VisibleCatalogIcons}})
+$tabs.Add_SelectedIndexChanged({if($tabs.SelectedTab -eq $installTab){Update-InstallPageLayout;Load-VisibleCatalogIcons}})
 $tweaksTab=New-Tab 'Tweaks'
 $tweaksTab.AutoScroll=$true
 $tweaksTab.Controls.Add((New-Label 'Preset level' 22 20 150 26 11))
@@ -1726,17 +2085,90 @@ $restoreStartupButton.Add_Click({Restore-SelectedStartup})
 $clearStartupButton.Add_Click({if(Confirm-Action 'Clear startup selection' 'Unchecks selected startup rows. It does not change Windows startup settings.') {foreach($row in $script:StartupList.Items){$row.Checked=$false};Set-Status 'Startup selection cleared.'}})
 
 $systemTab=New-Tab 'System'
-$systemTab.Controls.Add((New-Label 'Open common Windows controls. Review changes in Windows Settings before applying them.' 24 25 920 44 11))
-$startupButton=New-Button 'Startup apps' 24 90 190
-$updateButton=New-Button 'Windows Update' 230 90 190
-$powerButton=New-Button 'Power settings' 436 90 190
-$displayButton=New-Button 'Display settings' 642 90 190
-$browserButton=New-Button 'Default browser' 848 90 150
-$appearanceButton=New-Button 'Performance options' 24 150 220
-$bitlockerButton=New-Button 'BitLocker settings' 24 210 220
-$servicesButton=New-Button 'Windows Services' 266 210 220
-$networkButton=New-Button 'Network adapters' 508 210 220
-$systemTab.Controls.AddRange([System.Windows.Forms.Control[]]@($startupButton,$updateButton,$powerButton,$displayButton,$browserButton,$appearanceButton,$bitlockerButton,$servicesButton,$networkButton))
+$script:SystemHeading=New-Label 'System controls' 24 18 600 34 16
+$script:SystemHeading.Font=New-Object System.Drawing.Font('Segoe UI Semibold',16,[System.Drawing.FontStyle]::Bold)
+$script:SystemHeading.ForeColor=[System.Drawing.Color]::FromArgb(232,240,251)
+$script:SystemDescription=New-Label 'Open Windows settings and tools. Changes are made in Windows.' 24 55 800 34 10
+$script:SystemDescription.ForeColor=[System.Drawing.Color]::FromArgb(163,180,201)
+$systemTab.Controls.AddRange([System.Windows.Forms.Control[]]@($script:SystemHeading,$script:SystemDescription))
+$script:SystemLayout=New-Object System.Windows.Forms.Panel
+$script:SystemLayout.BackColor=$systemTab.BackColor
+$systemTab.Controls.Add($script:SystemLayout)
+
+$startupButton=New-Button 'Startup apps' 0 0 200
+$updateButton=New-Button 'Windows Update' 0 0 200
+$powerButton=New-Button 'Power settings' 0 0 200
+$displayButton=New-Button 'Display settings' 0 0 200
+$browserButton=New-Button 'Default browser' 0 0 200
+$appearanceButton=New-Button 'Performance options' 0 0 200
+$bitlockerButton=New-Button 'BitLocker settings' 0 0 200
+$servicesButton=New-Button 'Windows Services' 0 0 200
+$networkButton=New-Button 'Network adapters' 0 0 200
+
+$systemIcons=@(
+  @{Button=$startupButton;Icon='Startup'},@{Button=$updateButton;Icon='Maintenance'},
+  @{Button=$browserButton;Icon='Browser'},@{Button=$powerButton;Icon='Startup'},
+  @{Button=$displayButton;Icon='System'},@{Button=$appearanceButton;Icon='CPU'},
+  @{Button=$bitlockerButton;Icon='Lock'},@{Button=$servicesButton;Icon='Tools'},
+  @{Button=$networkButton;Icon='Network'}
+)
+foreach($item in $systemIcons) {
+  $button=$item.Button
+  $button.Image=Get-UiGlyphImage $item.Icon 30
+  $button.TextImageRelation=[System.Windows.Forms.TextImageRelation]::ImageBeforeText
+  $button.ImageAlign=[System.Drawing.ContentAlignment]::MiddleLeft
+  $button.TextAlign=[System.Drawing.ContentAlignment]::MiddleLeft
+  $button.Padding=New-Object System.Windows.Forms.Padding(10,0,8,0)
+  $button.BackColor=[System.Drawing.Color]::FromArgb(35,46,62)
+  $button.FlatAppearance.BorderColor=[System.Drawing.Color]::FromArgb(65,84,109)
+  $button.Font=New-Object System.Drawing.Font('Segoe UI Semibold',10)
+  $script:SystemLayout.Controls.Add($button)
+}
+$script:SystemGroups=New-Object System.Collections.ArrayList
+foreach($group in @(
+  @{Title='Windows preferences';Buttons=@($startupButton,$updateButton,$browserButton)},
+  @{Title='Device and performance';Buttons=@($powerButton,$displayButton,$appearanceButton)},
+  @{Title='System tools';Buttons=@($bitlockerButton,$servicesButton,$networkButton)}
+)) {
+  $label=New-Label $group.Title 0 0 300 26 10
+  $label.Font=New-Object System.Drawing.Font('Segoe UI Semibold',10,[System.Drawing.FontStyle]::Bold)
+  $label.ForeColor=[System.Drawing.Color]::FromArgb(158,180,207)
+  $script:SystemLayout.Controls.Add($label)
+  [void]$script:SystemGroups.Add(@{Label=$label;Buttons=$group.Buttons})
+}
+function Update-SystemPageLayout {
+  if($script:UiZoomBusy -or $script:SystemLayoutBusy -or -not $script:SystemGroups -or -not $systemTab){return}
+  $scale=1.0;if($script:AppZoom){$scale=$script:AppZoom/100.0}
+  $margin=[int](24*$scale);$gap=[int](10*$scale)
+  $available=$systemTab.ClientSize.Width-2*$margin-18
+  if($available -lt 140){return}
+  $columns=3
+  if($available -lt (3*205+2*10)*$scale){$columns=2}
+  if($available -lt (2*205+10)*$scale){$columns=1}
+  $cellWidth=[int][Math]::Floor(($available-($columns-1)*$gap)/[double]$columns)
+  $cellHeight=[int](52*$scale);$labelHeight=[int](26*$scale)
+  $script:SystemLayoutBusy=$true
+  try {
+    $script:SystemHeading.Bounds=New-Object System.Drawing.Rectangle($margin,[int](18*$scale),$available,[int](34*$scale))
+    $script:SystemDescription.Bounds=New-Object System.Drawing.Rectangle($margin,[int](54*$scale),$available,[int](36*$scale))
+    $script:SystemLayout.Location=New-Object System.Drawing.Point($margin,[int](100*$scale))
+    $y=0
+    foreach($group in $script:SystemGroups) {
+      $group.Label.Bounds=New-Object System.Drawing.Rectangle(0,$y,$available,$labelHeight)
+      $y+=$labelHeight+[int](5*$scale)
+      for($i=0;$i -lt $group.Buttons.Count;$i++) {
+        $column=$i % $columns;$row=[int][Math]::Floor($i/[double]$columns)
+        $group.Buttons[$i].Bounds=New-Object System.Drawing.Rectangle(($column*($cellWidth+$gap)),($y+$row*($cellHeight+$gap)),$cellWidth,$cellHeight)
+      }
+      $rows=[int][Math]::Ceiling($group.Buttons.Count/[double]$columns)
+      $y+=$rows*($cellHeight+$gap)+[int](12*$scale)
+    }
+    $script:SystemLayout.Size=New-Object System.Drawing.Size($available,[Math]::Max(1,$y))
+  } finally {$script:SystemLayoutBusy=$false}
+}
+$systemTab.Add_SizeChanged({Update-SystemPageLayout})
+$tabs.Add_SelectedIndexChanged({if($tabs.SelectedTab -eq $systemTab){Update-SystemPageLayout}})
+Update-SystemPageLayout
 $startupButton.Add_Click({Open-SettingsAfterConfirm 'Open Startup apps' 'Opens the Windows page where you can review which apps start with Windows. No startup item is changed here.' 'ms-settings:startupapps' 'Opened Startup apps settings.'})
 $updateButton.Add_Click({Open-SettingsAfterConfirm 'Open Windows Update' 'Opens the Windows Update page. No update is installed by opening this page.' 'ms-settings:windowsupdate' 'Opened Windows Update settings.'})
 $powerButton.Add_Click({Open-SettingsAfterConfirm 'Open Power settings' 'Opens Windows power and sleep options. No power setting is changed by opening this page.' 'ms-settings:powersleep' 'Opened Power settings.'})
@@ -1844,6 +2276,10 @@ $script:ActivityStarted=@{};$script:LastActivityText='No operation running.'
 
 $tabs.Location=New-Object System.Drawing.Point(18,130)
 $tabs.Size=New-Object System.Drawing.Size([Math]::Max(720,$script:Form.ClientSize.Width-36),[Math]::Max(450,$script:Form.ClientSize.Height-130-$footer.Height-12))
+Set-TabHeaderLayout
+Update-OverviewLayout
+Update-SystemPageLayout
+Update-InstallPageLayout
 $script:AppZoomMetrics=New-Object System.Collections.ArrayList
 foreach($page in $tabs.TabPages){$page.AutoScroll=$true;if($page -eq $installTab){$page.AutoScrollPosition=New-Object System.Drawing.Point(0,0);$page.HorizontalScroll.Enabled=$false};Save-AppZoomMetrics $page}
 
