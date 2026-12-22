@@ -1,4 +1,4 @@
-param([string]$ApplyOnStart, [switch]$RestoreOnStart, [switch]$CreatePointOnStart, [string]$ApplyMpo, [switch]$EnableUltimatePlan, [switch]$RemoveUltimatePlan, [switch]$AdminApproved)
+param([string]$ApplyOnStart, [switch]$RestoreOnStart, [switch]$RestoreGamingSetupOnStart, [switch]$CreatePointOnStart, [string]$ApplyMpo, [switch]$EnableUltimatePlan, [switch]$RemoveUltimatePlan, [switch]$AdminApproved)
 
 $ErrorActionPreference = 'Stop'
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
@@ -23,6 +23,7 @@ if(-not $isAdministrator) {
     if($PSBoundParameters.ContainsKey('ApplyOnStart')) { $adminArguments+=@('-ApplyOnStart',('"{0}"' -f $ApplyOnStart.Replace('"','\"'))) }
     if($PSBoundParameters.ContainsKey('ApplyMpo')) { $adminArguments+=@('-ApplyMpo',$ApplyMpo) }
     if($RestoreOnStart) { $adminArguments+='-RestoreOnStart' }
+    if($RestoreGamingSetupOnStart) { $adminArguments+='-RestoreGamingSetupOnStart' }
     if($CreatePointOnStart) { $adminArguments+='-CreatePointOnStart' }
     if($EnableUltimatePlan) { $adminArguments+='-EnableUltimatePlan' }
     if($RemoveUltimatePlan) { $adminArguments+='-RemoveUltimatePlan' }
@@ -41,13 +42,15 @@ $script:Items = @(
   @{Key='Transparency'; Name='Disable transparency'; Description='Turns off transparent surfaces in Windows. Small visual change with little impact.'},
   @{Key='Animations'; Name='Disable window animations'; Description='Turns off window minimize and maximize animation. The interface feels more immediate.'},
   @{Key='Suggestions'; Name='Turn off tips and suggestions'; Description='Hides Windows app tips and suggested content. Does not turn off security alerts.'},
+  @{Key='WindowedGameOptimizations'; Name='Enable optimizations for windowed games'; Description='Enables the Windows graphics optimization for compatible DirectX 10 and 11 windowed or borderless games. Restart affected games; results vary by game and display.'},
+  @{Key='DeliveryOptimization'; Name='Turn off peer-to-peer update sharing'; Description='Stops Windows from sharing update downloads with other PCs. Windows Update remains available; downloads may use more of your internet connection.'},
   @{Key='GameCapture'; Name='Turn off background game capture'; Description='Turns off Game Bar background capture. Game clips and recordings will not be available until restored.'},
-  @{Key='VisualEffects'; Name='Reduce visual effects'; Description='Uses Windows visual-effects best performance setting. Some animations and visual polish may be reduced.'},
   @{Key='GameMode'; Name='Enable Game Mode'; Description='Asks Windows to prioritize games while they run. Results vary by PC and game.'},
+  @{Key='SystemAIModels'; Name='Block Windows text and image generation access'; Description='Blocks Windows apps from using Windows text and image generation features. This controls permission; it does not mean AI is otherwise running continuously in the background. Availability depends on Windows version.'},
+  @{Key='VisualEffects'; Name='Reduce visual effects'; Description='Uses Windows visual-effects best performance setting. Some animations and visual polish may be reduced.'},
   @{Key='Widgets'; Name='Hide Widgets taskbar button'; Description='Hides the Widgets button on Windows 11. This is a layout change and may not improve performance.'},
   @{Key='PowerPlan'; Name='High-performance power plan'; Description='Selects Windows High performance mode when available. This can increase power use and heat.'},
   @{Key='ConsumerFeatures'; Name='Turn off suggested consumer apps'; Description='Stops Windows from automatically suggesting some consumer apps for this account. Existing apps are not removed.'},
-  @{Key='DeliveryOptimization'; Name='Limit Delivery Optimization sharing'; Description='Turns off peer-to-peer update sharing. Windows Update still works, but may use more internet data.'},
   @{Key='EndTask'; Name='Add End task to taskbar menu'; Description='Adds an End task command to supported Windows 11 taskbar menus. It can close apps without saving.'},
   @{Key='DarkTheme'; Name='Use dark Windows app and system theme'; Description='Switches Windows and supported apps to dark mode for this account. Sign out may be needed.'},
   @{Key='FileExtensions'; Name='Show file name extensions'; Description='Shows endings such as .txt and .jpg in File Explorer; renaming them can affect file types.'},
@@ -80,6 +83,8 @@ $script:PresetKeys = @{
   'Minimal'=@('Transparency')
   'Standard'=@('Transparency','Animations','Suggestions','ConsumerFeatures','EndTask')
 }
+$script:GamingSetupKeys=@('WindowedGameOptimizations','DeliveryOptimization','GameCapture','GameMode','SystemAIModels')
+$script:GamingSetupBackupFile=Join-Path $script:StateDir 'gaming-privacy-setup-backup.json'
 $script:PresetDescriptions = @{
   'Light'='1 tweak: turns off transparency.'
   'Medium'='4 tweaks: adds window animations, turns off Windows tips, and disables background game capture.'
@@ -96,9 +101,15 @@ $script:RegistryTweaks = @{
     @{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager';Name='SubscribedContent-338388Enabled';Value=0;Kind='DWord'},
     @{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager';Name='SoftLandingEnabled';Value=0;Kind='DWord'}
   )
+  'WindowedGameOptimizations'=@(@{Path='HKCU:\Software\Microsoft\DirectX\GraphicsSettings';Name='SwapEffectUpgradeEnable';Value=1;Kind='DWord'})
+  'DeliveryOptimization'=@(@{Path='HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization';Name='DODownloadMode';Value=0;Kind='DWord'})
   'GameCapture'=@(
     @{Path='HKCU:\System\GameConfigStore';Name='GameDVR_Enabled';Value=0;Kind='DWord'},
     @{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR';Name='AppCaptureEnabled';Value=0;Kind='DWord'}
+  )
+  'SystemAIModels'=@(
+    @{Path='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\systemAIModels';Name='Value';Value='Deny';Kind='String'},
+    @{Path='HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\systemAIModels';Name='Value';Value='Deny';Kind='String'}
   )
   'VisualEffects'=@(@{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects';Name='VisualFXSetting';Value=2;Kind='DWord'})
   'GameMode'=@(
@@ -107,7 +118,6 @@ $script:RegistryTweaks = @{
   )
   'Widgets'=@(@{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced';Name='TaskbarDa';Value=0;Kind='DWord'})
   'ConsumerFeatures'=@(@{Path='HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent';Name='DisableWindowsConsumerFeatures';Value=1;Kind='DWord'})
-  'DeliveryOptimization'=@(@{Path='HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization';Name='DODownloadMode';Value=0;Kind='DWord'})
   'EndTask'=@(@{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced';Name='TaskbarEndTask';Value=1;Kind='DWord'})
   'DarkTheme'=@(
     @{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize';Name='AppsUseLightTheme';Value=0;Kind='DWord'},
@@ -227,9 +237,12 @@ function Get-CurrentPowerScheme {
   if(($out -join ' ') -match '([0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})') { return $Matches[1] }
   return $null
 }
-function Get-RegistrySnapshot {
+function Get-RegistrySnapshot([string[]]$Keys) {
+  $includePowerScheme=$false
+  if(-not $Keys -or $Keys.Count -eq 0) { $Keys=@($script:RegistryTweaks.Keys);$includePowerScheme=$true }
   $paths=@();$seen=@{}
-  foreach($keyName in $script:RegistryTweaks.Keys) {
+  foreach($keyName in $Keys) {
+    if(-not $script:RegistryTweaks.ContainsKey($keyName)) { continue }
     foreach($entry in $script:RegistryTweaks[$keyName]) {
       $identity=('{0}|{1}' -f $entry.Path,$entry.Name)
       if(-not $seen.ContainsKey($identity)) { $seen[$identity]=$true;$paths+=@{Path=$entry.Path;Name=$entry.Name} }
@@ -248,7 +261,8 @@ function Get-RegistrySnapshot {
     }
     $items+=@{Path=$entry.Path;Name=$entry.Name;Exists=$exists;Value=$value;Kind=$kind}
   }
-  return @{Registry=$items;PowerScheme=(Get-CurrentPowerScheme);SavedAt=(Get-Date).ToString('o')}
+  $powerScheme=$null;if($includePowerScheme) { $powerScheme=Get-CurrentPowerScheme }
+  return @{Registry=$items;PowerScheme=$powerScheme;SavedAt=(Get-Date).ToString('o')}
 }
 function Save-Backup {
   New-Item -ItemType Directory -Path $script:StateDir -Force | Out-Null
@@ -263,6 +277,40 @@ function Save-Backup {
     if(-not $snapshot.PowerScheme) { $snapshot.PowerScheme=$current.PowerScheme }
   } else { $snapshot=$current }
   ConvertTo-Json -InputObject $snapshot -Depth 8 | Set-Content -LiteralPath $script:BackupFile -Encoding UTF8
+}
+function Save-GamingSetupBackup {
+  New-Item -ItemType Directory -Path $script:StateDir -Force | Out-Null
+  if(Test-Path -LiteralPath $script:GamingSetupBackupFile) {
+    try {
+      $existing=Get-Content -LiteralPath $script:GamingSetupBackupFile -Raw | ConvertFrom-Json -ErrorAction Stop
+      if(@($existing.Registry).Count -gt 0) { return }
+    } catch { throw 'The existing gaming and privacy backup could not be read. No setting was changed.' }
+  }
+  $snapshot=Get-RegistrySnapshot -Keys $script:GamingSetupKeys
+  ConvertTo-Json -InputObject $snapshot -Depth 8 | Set-Content -LiteralPath $script:GamingSetupBackupFile -Encoding UTF8
+}
+function Restore-GamingSetup {
+  if(-not (Test-Path -LiteralPath $script:GamingSetupBackupFile)) { Show-Notice 'No previous gaming and privacy setup values were saved yet.';return }
+  if(-not $RestoreGamingSetupOnStart -and -not (Confirm-Action 'Restore gaming and privacy setup' 'Restores the five gaming and privacy settings to the values saved before this setup was first applied.')) { return }
+  if(-not (Is-Admin)) { Relaunch-Admin '-RestoreGamingSetupOnStart';return }
+  try {
+    $data=Get-Content -LiteralPath $script:GamingSetupBackupFile -Raw | ConvertFrom-Json -ErrorAction Stop
+    foreach($entry in @($data.Registry)) {
+      if($entry.Exists) {
+        New-Item -Path $entry.Path -Force | Out-Null
+        $kind=[Microsoft.Win32.RegistryValueKind]$entry.Kind
+        Set-ItemProperty -Path $entry.Path -Name $entry.Name -Value $entry.Value -Type $kind
+      } elseif(Test-Path -LiteralPath $entry.Path) {
+        Remove-ItemProperty -Path $entry.Path -Name $entry.Name -ErrorAction SilentlyContinue
+      }
+    }
+    Remove-Item -LiteralPath $script:GamingSetupBackupFile -Force
+    Set-Status 'Gaming and privacy settings restored to their saved values.'
+    Show-Notice 'The five gaming and privacy settings were restored to their saved values.'
+  } catch {
+    Set-Status 'Could not restore every gaming and privacy setting.'
+    Show-Notice $_.Exception.Message 'Restore error' 'Error'
+  }
 }
 function Apply-Tweaks([string[]]$Keys) {
   if(-not $Keys -or $Keys.Count -eq 0) { Show-Notice 'Select one or more tweaks first.'; return }
@@ -287,6 +335,7 @@ function Apply-Tweaks([string[]]$Keys) {
 }
 function Complete-ApplyTweaks([string[]]$Keys) {
   try {
+    if(@($Keys | Where-Object {$script:GamingSetupKeys -contains $_}).Count -gt 0) { Save-GamingSetupBackup }
     Save-Backup
     foreach($keyName in $Keys) {
       if(-not $script:RegistryTweaks.ContainsKey($keyName)) { continue }
@@ -1291,14 +1340,16 @@ $list.Location=New-Object System.Drawing.Point(22,103);$list.Size=New-Object Sys
 $list.View='Details';$list.CheckBoxes=$true;$list.FullRowSelect=$true;$list.GridLines=$true
 $list.Groups.Clear()
 $essentialGroup=New-Object System.Windows.Forms.ListViewGroup('Essential tweaks',[System.Windows.Forms.HorizontalAlignment]::Left)
+  $gamingSetupGroup=New-Object System.Windows.Forms.ListViewGroup('Gaming and privacy setup',[System.Windows.Forms.HorizontalAlignment]::Left)
 $advancedGroup=New-Object System.Windows.Forms.ListViewGroup('Optional preferences',[System.Windows.Forms.HorizontalAlignment]::Left)
-[void]$list.Groups.Add($essentialGroup);[void]$list.Groups.Add($advancedGroup)
+  [void]$list.Groups.Add($essentialGroup);[void]$list.Groups.Add($gamingSetupGroup);[void]$list.Groups.Add($advancedGroup)
 $list.BackColor=[System.Drawing.Color]::FromArgb(29,35,46);$list.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
 [void]$list.Columns.Add('Tweak',250);[void]$list.Columns.Add('What happens',770)
 foreach($item in $script:Items) {
   $row=New-Object System.Windows.Forms.ListViewItem($item.Name)
   [void]$row.SubItems.Add($item.Description);$row.Tag=$item.Key
-  if($item.Key -in @('DarkTheme','FileExtensions','HiddenFiles','MouseAcceleration','CenterTaskbar','LongPaths','BsodVerbose','DisableLockScreen','LogonAcrylic','VerboseLogon','NewOutlook','NumLockStartup','S0Network','S3Sleep','AlwaysShowScrollbars','SettingsHome','StartBingSearch','StartRecommendations','StickyKeys','TaskbarSearch','TaskView','BatteryPercentage','WindowSnapping')) {$row.Group=$advancedGroup}else{$row.Group=$essentialGroup}
+    if($item.Key -in $script:GamingSetupKeys) {$row.Group=$gamingSetupGroup}
+    elseif($item.Key -in @('DarkTheme','FileExtensions','HiddenFiles','MouseAcceleration','CenterTaskbar','LongPaths','BsodVerbose','DisableLockScreen','LogonAcrylic','VerboseLogon','NewOutlook','NumLockStartup','S0Network','S3Sleep','AlwaysShowScrollbars','SettingsHome','StartBingSearch','StartRecommendations','StickyKeys','TaskbarSearch','TaskView','BatteryPercentage','WindowSnapping')) {$row.Group=$advancedGroup}else{$row.Group=$essentialGroup}
   [void]$list.Items.Add($row)
 }
 $tweaksTab.Controls.Add($list)
@@ -1306,15 +1357,23 @@ $applyButton=New-Button 'Apply selected tweaks' 22 462 205
 $applyButton.BackColor=[System.Drawing.Color]::FromArgb(37,99,170)
 $tweaksTab.Controls.Add($applyButton)
 $tweaksTab.Controls.Add((New-Label 'Selecting a preset changes this checklist only. Apply asks for confirmation before changing Windows.' 22 478 1000 30 9))
-$tweaksTab.Controls.Add((New-Label 'Special settings' 22 512 160 24 11))
-$tweaksTab.Controls.Add((New-Label 'MPO display mode' 22 544 120 28 9))
+  $tweaksTab.Controls.Add((New-Label 'Gaming and privacy setup' 22 512 240 24 11))
+  $gamingSetupButton=New-Button 'Apply gaming and privacy setup' 22 544 245
+  $restoreGamingSetupButton=New-Button 'Restore previous values' 280 544 205
+  $gamingSetupButton.BackColor=[System.Drawing.Color]::FromArgb(37,99,170)
+  $tweaksTab.Controls.AddRange([System.Windows.Forms.Control[]]@($gamingSetupButton,$restoreGamingSetupButton))
+  $tweaksTab.Controls.Add((New-Label 'Applies all five settings together. Restore returns them to the values saved before the first application.' 22 588 1020 34 9))
+  $tweaksTab.Controls.Add((New-Label 'Special settings' 22 630 160 24 11))
+  $tweaksTab.Controls.Add((New-Label 'MPO display mode' 22 662 120 28 9))
 $mpoMode=New-Object System.Windows.Forms.ComboBox
 $mpoMode.DropDownStyle='DropDownList';[void]$mpoMode.Items.AddRange([object[]]@('Enabled (Windows default)','Disabled (Compatibility)','Fully Disabled'));$mpoMode.SelectedIndex=-1
-$mpoMode.Location=New-Object System.Drawing.Point(145,540);$mpoMode.Size=New-Object System.Drawing.Size(235,30);$tweaksTab.Controls.Add($mpoMode)
-$mpoButton=New-Button 'Apply MPO mode' 392 536 160;$tweaksTab.Controls.Add($mpoButton)
-$ultimateEnable=New-Button 'Enable Ultimate Performance' 570 536 220;$ultimateDisable=New-Button 'Remove Tweak ybx plan' 805 536 205
+  $mpoMode.Location=New-Object System.Drawing.Point(145,658);$mpoMode.Size=New-Object System.Drawing.Size(235,30);$tweaksTab.Controls.Add($mpoMode)
+  $mpoButton=New-Button 'Apply MPO mode' 392 654 160;$tweaksTab.Controls.Add($mpoButton)
+  $ultimateEnable=New-Button 'Enable Ultimate Performance' 570 654 220;$ultimateDisable=New-Button 'Remove Tweak ybx plan' 805 654 205
 $tweaksTab.Controls.AddRange([System.Windows.Forms.Control[]]@($ultimateEnable,$ultimateDisable))
-$tweaksTab.Controls.Add((New-Label 'MPO can affect display behavior; restart may be needed. Ultimate Performance is intended for plugged-in desktops and can increase power use and heat.' 22 578 1030 34 9))
+  $tweaksTab.Controls.Add((New-Label 'MPO can affect display behavior; restart may be needed. Ultimate Performance is intended for plugged-in desktops and can increase power use and heat.' 22 696 1030 34 9))
+  $gamingSetupButton.Add_Click({Apply-Tweaks $script:GamingSetupKeys})
+  $restoreGamingSetupButton.Add_Click({Restore-GamingSetup})
 $mpoButton.Add_Click({
   if($mpoMode.SelectedIndex -lt 0) {Show-Notice 'Choose an MPO mode first.';return}
   $mode=@('Enabled','Compatibility','FullyDisabled')[$mpoMode.SelectedIndex]
@@ -1636,6 +1695,7 @@ if($ApplyMpo) { Apply-MpoSetting $ApplyMpo; exit }
 if($EnableUltimatePlan) { Enable-UltimatePlan; exit }
 if($RemoveUltimatePlan) { Remove-UltimatePlan; exit }
 if($RestoreOnStart) { Restore-SavedSettings; exit }
+if($RestoreGamingSetupOnStart) { Restore-GamingSetup; exit }
 if($CreatePointOnStart) {
   if(New-RestorePoint) { Show-Notice 'Windows created a restore point.' }
   else { Show-Notice 'Windows could not create a restore point. Check System Protection and available space.' 'Restore point unavailable' 'Warning' }
@@ -1647,4 +1707,3 @@ Refresh-AppList
 Refresh-StartupList
 Update-Dashboard
 [void]$script:Form.ShowDialog()
-
