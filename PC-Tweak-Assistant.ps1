@@ -1,6 +1,24 @@
 param([string]$ApplyOnStart, [switch]$RestoreOnStart, [switch]$CreatePointOnStart, [string]$ApplyMpo, [switch]$EnableUltimatePlan, [switch]$RemoveUltimatePlan)
 
 $ErrorActionPreference = 'Stop'
+$identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+$isAdministrator=([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if(-not $isAdministrator) {
+  try {
+    $adminArguments=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"{0}"' -f $PSCommandPath))
+    if($PSBoundParameters.ContainsKey('ApplyOnStart')) { $adminArguments+=@('-ApplyOnStart',('"{0}"' -f $ApplyOnStart.Replace('"','\"'))) }
+    if($PSBoundParameters.ContainsKey('ApplyMpo')) { $adminArguments+=@('-ApplyMpo',$ApplyMpo) }
+    if($RestoreOnStart) { $adminArguments+='-RestoreOnStart' }
+    if($CreatePointOnStart) { $adminArguments+='-CreatePointOnStart' }
+    if($EnableUltimatePlan) { $adminArguments+='-EnableUltimatePlan' }
+    if($RemoveUltimatePlan) { $adminArguments+='-RemoveUltimatePlan' }
+    Write-Host 'Tweak ybx is requesting administrator permission. Approve the Windows UAC prompt to continue.' -ForegroundColor Cyan
+    Start-Process -FilePath 'powershell.exe' -ArgumentList $adminArguments -Verb RunAs | Out-Null
+  } catch {
+    Write-Host ('Tweak ybx did not start with administrator rights: {0}' -f $_.Exception.Message) -ForegroundColor Yellow
+  }
+  return
+}
 $script:StateDir = Join-Path $env:LOCALAPPDATA 'Tweak-ybx'
 $script:BackupFile = Join-Path $script:StateDir 'settings-backup.json'
 $script:StartupBackupFile = Join-Path $script:StateDir 'disabled-startup.json'
@@ -834,7 +852,7 @@ function Start-CatalogPackageJob([string]$Action,[object[]]$Apps,[string]$Manage
     Set-Content -LiteralPath $worker -Value $workerText -Encoding UTF8
     $workerArgs='-NoProfile -ExecutionPolicy Bypass -NoExit -File "{0}" -Manager {1} -Action {2}' -f $worker,$Manager,$Action
     if($Action -ne 'UpgradeAll'){$workerArgs+=' -Manifest "'+$manifest+'"'}
-    if($Manager -eq 'Chocolatey'){Start-Process -FilePath 'powershell.exe' -ArgumentList $workerArgs -Verb RunAs | Out-Null}else{Start-Process -FilePath 'powershell.exe' -ArgumentList $workerArgs | Out-Null}
+    Start-Process -FilePath 'powershell.exe' -ArgumentList $workerArgs | Out-Null
     Set-Status ($actionName+' started in a separate PowerShell window.')
   } catch {Show-Notice $_.Exception.Message 'Package task error' 'Error'}
 }
