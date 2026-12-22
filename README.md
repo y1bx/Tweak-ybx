@@ -6,7 +6,7 @@ An English-language PowerShell desktop assistant for reviewing Windows settings,
 
 ## Latest update
 
-Tweak ybx has been updated with a more responsive layout. The app catalog adjusts to the available window width, its cards wrap into rows, and the page can still scroll vertically. The layout is recalculated when the app opens or its window changes size. App, startup, device, and NVIDIA driver inventories now load in the background; searches use the loaded list, and cleanup, app removal, restore-point creation, and related long-running tasks no longer hold the main window while they run. When launched, the app asks Windows for administrator permission so approved system-wide actions can run. This release also adds a combined gaming and privacy setup with its own restore button, refreshes the screenshots, and clarifies what each tab does.
+This update adds a fixed execution area with a live operation name, elapsed time, and an activity indicator for background work. Actions show a review screen with their expected scope and reversal information before they run. A local history records completed changes and restart notes. Maintenance now scans temporary folders and shows estimated file counts and sizes before cleanup. The app catalog adds saved favorites, installed-app filtering, and a WinGet update scan. The interface also shows the current permission level, and selected tweaks and app cards have a visible description area.
 
 ## Screenshots
 
@@ -16,7 +16,7 @@ These are screenshots supplied by the project owner from Tweak ybx.
 ![Tweak ybx Overview](docs/images/overview.png)
 
 ### Install
-Browse the catalog, search by app name or description, filter by category, select multiple apps, then choose an install or update action.
+Browse the catalog, search by app name or description, filter by category, save favorites from an app card's right-click menu, and select multiple apps for a package action.
 ![Tweak ybx Install](docs/images/install.png)
 
 ### Tweaks
@@ -70,9 +70,9 @@ The launcher starts Windows PowerShell with an execution-policy bypass scoped to
 
 ### Install
 
-Includes **239 installable applications**, organized by category with search and multi-selection. Each entry provides an app name, description, package ID, and publisher icon or initials fallback. Icons are cached locally. Installers are provided by the selected package manager, not bundled with Tweak ybx.
+Includes **239 installable applications**, organized by category with search and multi-selection. Each entry provides an app name, description, package ID, and publisher icon or initials fallback. Icons are cached locally. Right-click a card to add or remove it from favorites. **Show installed apps** uses the app inventory already loaded by the app; it does not start another synchronous inventory scan. **Check for updates** asks WinGet for installed packages with updates, then shows matching catalog entries under **Updates only**. This update filter requires WinGet and only covers catalog entries with matching WinGet IDs.
 
-Choose **WinGet** or **Chocolatey**, then install, upgrade, uninstall the selected catalog entries, or upgrade all packages known to the chosen manager. The app displays an explanation and asks before starting a separate PowerShell window where package manager output stays visible. **Update all** may update applications beyond this catalog. Some apps have no ID for one selected package manager and will be skipped. Edge and selected Windows runtime packages are protected from catalog uninstallation; the installed-app management tab also protects Edge and core Windows components. The catalog includes app names, descriptions, categories, package-manager IDs, and publisher links; application icons load from publisher sites.
+Choose **WinGet** or **Chocolatey**, then install, upgrade, uninstall the selected catalog entries, or upgrade all packages known to the chosen manager. Actions run in the background so the main window remains responsive. The fixed execution area shows the operation and elapsed time, then reports success or failure and writes the result to local history. **Update all** may update applications beyond this catalog. Some apps have no ID for one selected package manager and will be skipped. Edge and selected Windows runtime packages are protected from catalog uninstallation; the installed-app management tab also protects Edge and core Windows components. The catalog includes app names, descriptions, categories, package-manager IDs, and publisher links; application icons load from publisher sites.
 
 ### Overview
 
@@ -118,6 +118,10 @@ Searches detected desktop and Microsoft Store apps. You can select removable ent
 
 Uninstalling can remove app data and cannot be reversed by System Restore. Some uninstallers show an additional confirmation.
 
+### Change review and history
+
+Before a confirmed action, a review window shows its scope, expected effect, and available reversal information. The fixed footer shows current background work and elapsed time without covering the selected tab. When work completes, it reports the result. Open **History** to review recent completed tweak, package, startup, and maintenance changes, their timestamps, outcomes, and whether a restart or sign-out may be needed. The history file is stored only on this PC in `%LOCALAPPDATA%\Tweak-ybx\change-history.json`.
+
 ### Startup
 
 Lists current-user `Run` registry entries and Startup-folder shortcuts. Selected entries can be disabled and restored from the app's saved backup. This list does not claim to include every Windows service or scheduled task.
@@ -141,7 +145,8 @@ Removal uses Windows PnPUtil without its force option, so Windows can refuse a p
 
 ### Maintenance
 
-- **Clean temporary files** removes contents of the current user's `%TEMP%` and the Windows Temp folder. Files in use are skipped. This cannot be undone.
+- **Scan temporary files** estimates file counts and sizes in the current user's `%TEMP%` and the Windows Temp folder. Review both folder totals before selecting **Clean reviewed files**. The estimate can change while Windows or apps are running.
+- **Clean reviewed files** removes items still present in those folders. Files in use or protected are skipped. Deletion cannot be undone.
 - **Open Windows Disk Cleanup** opens the Windows utility so you can review its categories before choosing what to remove.
 - **Clear DirectX shader cache** removes the current user's cache. Windows and games rebuild it; the first game launch afterward may stutter briefly.
 
@@ -169,7 +174,7 @@ On **Overview**, click **Refresh dashboard**. Some virtual adapters or remote se
 
 ## Privacy
 
-The app reads local Windows information and does not send a diagnostic report. To show app pictures, the Install tab requests a public favicon from Google's favicon service using the publisher's hostname for cards in view; this shares the hostname with Google. Icons are cached in `%LOCALAPPDATA%\Tweak-ybx\AppIcons`, and generated initials appear if the icon service is unavailable. Package installation, update, and removal are performed by your selected WinGet or Chocolatey package manager in a separate PowerShell window. The Tools tab opens the publisher websites only after confirmation. Settings backups are saved locally in `%LOCALAPPDATA%\Tweak-ybx`.
+The app reads local Windows information and does not send a diagnostic report. To show app pictures, the Install tab requests a public favicon from Google's favicon service using the publisher's hostname for cards in view; this shares the hostname with Google. Icons are cached in `%LOCALAPPDATA%\Tweak-ybx\AppIcons`, and generated initials appear if the icon service is unavailable. Favorites and change history are stored locally in `%LOCALAPPDATA%\Tweak-ybx`; they are not uploaded. Package installation, update, and removal run through your selected WinGet or Chocolatey package manager. The Tools tab opens publisher websites only after confirmation. Settings backups are saved locally in `%LOCALAPPDATA%\Tweak-ybx`.
 
 ## Project files
 
