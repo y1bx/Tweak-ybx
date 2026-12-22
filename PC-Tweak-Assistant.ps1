@@ -238,13 +238,21 @@ function Apply-Tweaks([string[]]$Keys) {
   $confirmation='This applies '+$Keys.Count+' selected tweak(s):'+$newline+$newline+($labels -join $newline)+$newline+$newline+'Your changeable settings and power plan will be backed up. A Windows restore point is attempted first.'
   if(-not $ApplyOnStart -and -not (Confirm-Action 'Apply selected tweaks' $confirmation)) { return }
   if(-not (Is-Admin)) { Relaunch-Admin ('-ApplyOnStart "{0}"' -f ($Keys -join ',')); return }
-  Set-Status 'Creating a restore point...'
-  $pointOk=New-RestorePoint
-  if(-not $pointOk) {
+  if(-not $ApplyOnStart) {
+    $script:PendingTweaks=@($Keys)
+    $worker={try{Checkpoint-Computer -Description 'Tweak ybx - Before changes' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop;[pscustomobject]@{Created=$true}}catch{[pscustomobject]@{Created=$false}}}
+    Start-UiBackgroundTask -Name 'tweak-restore-point' -ScriptBlock $worker
+    Set-Status 'Creating a restore point in the background before applying tweaks...'
+    return
+  }
+  if(-not (New-RestorePoint)) {
     $message='Windows could not create a restore point. System Protection may be off or space may be unavailable.'+$newline+$newline+'Continue without a restore point?'
     $answer=[System.Windows.Forms.MessageBox]::Show($message,'Restore point unavailable',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2)
     if($answer -ne [System.Windows.Forms.DialogResult]::Yes) { Set-Status 'Canceled. No tweaks were applied.'; return }
   }
+  Complete-ApplyTweaks $Keys
+}
+function Complete-ApplyTweaks([string[]]$Keys) {
   try {
     Save-Backup
     foreach($keyName in $Keys) {
@@ -262,18 +270,18 @@ function Apply-Tweaks([string[]]$Keys) {
     Show-Notice $_.Exception.Message 'Tweak error' 'Error'
   }
 }
-function Apply-MpoSetting([string]$Mode) {
+function Apply-MpoSetting([string]$Mode,[switch]$SkipPreparation) {
   if($Mode -notin @('Enabled','Compatibility','FullyDisabled')) { Show-Notice 'Choose one of the listed MPO modes first.'; return }
   $description=switch($Mode) {
     'Enabled' {'Restores the default Windows multiplane overlay behavior. This can help if overlays were previously disabled, but may bring back graphics flicker on affected PCs.'}
     'Compatibility' {'Sets the Windows overlay compatibility workaround. This can affect display composition and may change behavior after a graphics driver update.'}
     'FullyDisabled' {'Disables multiplane overlays. This may work around some graphics flicker, but can increase GPU work or power use. Use only when troubleshooting.'}
   }
-  if(-not $ApplyMpo -and -not (Confirm-Action 'Change MPO display mode' ($description+' A restore point and registry backup are attempted first. A restart or sign-out may be needed.'))) { return }
+  if(-not $ApplyMpo -and -not $SkipPreparation -and -not (Confirm-Action 'Change MPO display mode' ($description+' A restore point and registry backup are attempted first. A restart or sign-out may be needed.'))) { return }
   if(-not (Is-Admin)) { Relaunch-Admin ('-ApplyMpo {0}' -f $Mode); return }
-  if(-not (New-RestorePoint)) {
-    $answer=[System.Windows.Forms.MessageBox]::Show('Windows could not create a restore point. Continue with the saved registry backup only?','Restore point unavailable',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2)
-    if($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+  if(-not $SkipPreparation) {
+    if(-not $ApplyMpo) { $script:PendingMpoMode=$Mode;$worker={try{Checkpoint-Computer -Description 'Tweak ybx - Before display change' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop;[pscustomobject]@{Created=$true}}catch{[pscustomobject]@{Created=$false}}};Start-UiBackgroundTask -Name 'mpo-restore-point' -ScriptBlock $worker;Set-Status 'Creating a restore point before the display change...';return }
+    if(-not (New-RestorePoint)) {$answer=[System.Windows.Forms.MessageBox]::Show('Windows could not create a restore point. Continue with the saved registry backup only?','Restore point unavailable',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2);if($answer -ne [System.Windows.Forms.DialogResult]::Yes){return}}
   }
   try {
     Save-Backup
@@ -295,13 +303,13 @@ function Apply-MpoSetting([string]$Mode) {
   } catch { Show-Notice $_.Exception.Message 'MPO setting error' 'Error' }
 }
 function Get-UltimatePlanFile { Join-Path $script:StateDir 'ultimate-performance-guid.txt' }
-function Enable-UltimatePlan {
+function Enable-UltimatePlan([switch]$SkipPreparation) {
   $message='Creates and activates the Windows Ultimate Performance power plan. This is intended for plugged-in desktop PCs; it can increase electricity use, heat, and fan noise, and can drain a laptop battery faster. A registry backup saves your current active plan.'
-  if(-not $EnableUltimatePlan -and -not (Confirm-Action 'Enable Ultimate Performance' $message)) { return }
+  if(-not $EnableUltimatePlan -and -not $SkipPreparation -and -not (Confirm-Action 'Enable Ultimate Performance' $message)) { return }
   if(-not (Is-Admin)) { Relaunch-Admin '-EnableUltimatePlan'; return }
-  if(-not (New-RestorePoint)) {
-    $answer=[System.Windows.Forms.MessageBox]::Show('Windows could not create a restore point. Continue with the saved power-plan backup only?','Restore point unavailable',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2)
-    if($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+  if(-not $SkipPreparation) {
+    if(-not $EnableUltimatePlan) {$worker={try{Checkpoint-Computer -Description 'Tweak ybx - Before power plan change' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop;[pscustomobject]@{Created=$true}}catch{[pscustomobject]@{Created=$false}}};Start-UiBackgroundTask -Name 'ultimate-restore-point' -ScriptBlock $worker;Set-Status 'Creating a restore point before the power plan change...';return}
+    if(-not (New-RestorePoint)) {$answer=[System.Windows.Forms.MessageBox]::Show('Windows could not create a restore point. Continue with the saved power-plan backup only?','Restore point unavailable',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2);if($answer -ne [System.Windows.Forms.DialogResult]::Yes){return}}
   }
   try {
     Save-Backup
@@ -372,34 +380,19 @@ function Clean-Temp {
   $message='Deletes files in your account %TEMP% folder and the Windows Temp folder. Open files are skipped. Deleted files cannot be restored.'+[Environment]::NewLine+[Environment]::NewLine+'Continue?'
   $answer=[System.Windows.Forms.MessageBox]::Show($message,'Clean temporary files',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2)
   if($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
-  foreach($folder in @($env:TEMP,(Join-Path $env:WINDIR 'Temp'))) {
-    if(Test-Path -LiteralPath $folder) {
-      Get-ChildItem -LiteralPath $folder -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-    }
-  }
-  Set-Status 'Temporary file cleanup finished.'
-  Show-Notice 'Temporary file cleanup finished. Files in use were skipped.'
+  $worker={param([string]$FoldersJson)$folders=@($FoldersJson|ConvertFrom-Json);$removed=0;foreach($folder in $folders){if(Test-Path -LiteralPath $folder){foreach($item in (Get-ChildItem -LiteralPath $folder -Force -ErrorAction SilentlyContinue)){try{Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop;$removed++}catch{}}}};[pscustomobject]@{Removed=$removed}}
+  $foldersJson=ConvertTo-Json -InputObject @($env:TEMP,(Join-Path $env:WINDIR 'Temp')) -Compress
+  Start-UiBackgroundTask -Name 'temp-clean' -ScriptBlock $worker -Arguments @($foldersJson)
+  Set-Status 'Cleaning temporary folders in the background...'
 }
 function Clear-ShaderCache {
   $cachePath=Join-Path $env:LOCALAPPDATA 'D3DSCache'
   if(-not (Test-Path -LiteralPath $cachePath)) { Show-Notice 'No DirectX shader cache folder was found for this account.'; return }
-  $files=@(Get-ChildItem -LiteralPath $cachePath -File -Recurse -Force -ErrorAction SilentlyContinue)
-  $bytes=($files | Measure-Object -Property Length -Sum).Sum
-  if(-not $bytes) { $bytes=0 }
-  $sizeMb=[math]::Round($bytes/1MB,1)
-  $description=('Deletes the DirectX shader cache for this account ({0} files, about {1} MB). Windows and games rebuild it; the first game launch afterward may stutter temporarily.' -f $files.Count,$sizeMb)
+  $description='Deletes the DirectX shader cache for this account. Windows and games rebuild it; the first game launch afterward may stutter temporarily.'
   if(-not (Confirm-Action 'Clear DirectX shader cache' $description)) { return }
-  $beforeFree=0;$afterFree=0
-  try { $beforeFree=(Get-PSDrive -Name $env:SystemDrive.Substring(0,1)).Free } catch { }
-  $removed=0
-  foreach($item in (Get-ChildItem -LiteralPath $cachePath -Force -ErrorAction SilentlyContinue)) {
-    try { Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop; $removed++ } catch { }
-  }
-  try { $afterFree=(Get-PSDrive -Name $env:SystemDrive.Substring(0,1)).Free } catch { }
-  $freed=[math]::Max(0,$afterFree-$beforeFree)
-  $script:ShaderResult.Text=('Last cleanup: {0} cache items removed | {1:N1} MB freed' -f $removed,($freed/1MB))
-  Set-Status 'DirectX shader cache cleanup finished.'
-  Show-Notice ('Shader cache cleanup finished. Windows or games will rebuild it as needed. Approximate space freed: {0:N1} MB.' -f ($freed/1MB))
+  $worker={param([string]$Path)$files=@(Get-ChildItem -LiteralPath $Path -File -Recurse -Force -ErrorAction SilentlyContinue);$bytes=($files|Measure-Object -Property Length -Sum).Sum;if(-not $bytes){$bytes=0};$removed=0;foreach($item in (Get-ChildItem -LiteralPath $Path -Force -ErrorAction SilentlyContinue)){try{Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop;$removed++}catch{}};[pscustomobject]@{Removed=$removed;FreedMb=[math]::Round($bytes/1MB,1)}}
+  Start-UiBackgroundTask -Name 'shader-clean' -ScriptBlock $worker -Arguments @($cachePath)
+  Set-Status 'Clearing the DirectX shader cache in the background...'
 }
 
 function Get-OldDisplayDrivers {
@@ -424,17 +417,19 @@ function Get-OldDisplayDrivers {
   return @($result | Sort-Object Provider,Version -Descending)
 }
 function Refresh-DriverList {
-  try {
-    $script:DriverCandidates=@(Get-OldDisplayDrivers)
-    $script:DriverList.Items.Clear()
-    foreach($driver in $script:DriverCandidates) {
-      $row=New-Object System.Windows.Forms.ListViewItem($driver.PublishedName)
-      [void]$row.SubItems.Add($driver.Provider);[void]$row.SubItems.Add($driver.Version);[void]$row.SubItems.Add($driver.Path)
-      $row.Tag=$driver;[void]$script:DriverList.Items.Add($row)
-    }
-    $script:DriverStatus.Text=('Review candidates: {0}. The currently bound display driver and newest version per provider are excluded.' -f $script:DriverCandidates.Count)
-    Set-Status 'Display driver scan finished. Review each path before removal.'
-  } catch { Show-Notice ('Could not inventory display drivers. Run as Administrator and try again. '+$_.Exception.Message) 'Driver scan failed' 'Warning' }
+  Set-Status 'Scanning NVIDIA driver packages in the background...'
+  Start-UiBackgroundTask -Name 'drivers' -ScriptBlock $script:DriverInventoryWorker
+}
+function Apply-DriverInventory($Payload) {
+  $script:DriverCandidates=@($Payload.Drivers)
+  $script:DriverList.Items.Clear()
+  foreach($driver in $script:DriverCandidates) {
+    $row=New-Object System.Windows.Forms.ListViewItem($driver.PublishedName)
+    [void]$row.SubItems.Add($driver.Provider);[void]$row.SubItems.Add($driver.Version);[void]$row.SubItems.Add($driver.Path)
+    $row.Tag=$driver;[void]$script:DriverList.Items.Add($row)
+  }
+  $script:DriverStatus.Text=('Review candidates: {0}. The currently bound display driver and newest version per provider are excluded.' -f $script:DriverCandidates.Count)
+  Set-Status 'Display driver scan finished. Review each path before removal.'
 }
 function Remove-SelectedDisplayDrivers {
   $selected=@($script:DriverList.CheckedItems | ForEach-Object {$_.Tag})
@@ -442,17 +437,10 @@ function Remove-SelectedDisplayDrivers {
   $details=@($selected | ForEach-Object {'{0} | {1} | version {2} | {3}' -f $_.PublishedName,$_.Provider,$_.Version,$_.Path})
   if(-not (Confirm-Action 'Remove selected display drivers' ('PnPUtil will remove only these packages without the force option. This can remove rollback drivers or affect a GPU. Verify the paths and keep a current installer first.'+[Environment]::NewLine+[Environment]::NewLine+($details -join [Environment]::NewLine)))){return}
   if(-not (Is-Admin)){Show-Notice 'Close this window and reopen Tweak ybx as Administrator, then scan and select the packages again.' 'Administrator permission required' 'Warning';return}
-  if(-not (New-RestorePoint)) {
-    $answer=[System.Windows.Forms.MessageBox]::Show('Windows could not create a restore point. Continue with NVIDIA driver package removal anyway? Keep a current NVIDIA installer available.','Restore point unavailable',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2)
-    if($answer -ne [System.Windows.Forms.DialogResult]::Yes){Set-Status 'Driver removal canceled because a restore point was unavailable.';return}
-  }
-  $ok=0;$failed=0
-  foreach($driver in $selected){
-    $output=& pnputil.exe /delete-driver $driver.PublishedName 2>&1
-    if($LASTEXITCODE -eq 0){$ok++}else{$failed++}
-  }
-  Refresh-DriverList
-  Show-Notice (('Removal finished. Removed: {0}; not removed: {1}. Windows can refuse packages it still needs.' -f $ok,$failed))
+  $script:PendingDriverRemovalJson=ConvertTo-Json -InputObject @($selected) -Depth 5 -Compress
+  $prepare={try{Checkpoint-Computer -Description 'Tweak ybx - Before driver cleanup' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop;[pscustomobject]@{Created=$true}}catch{[pscustomobject]@{Created=$false}}}
+  Start-UiBackgroundTask -Name 'driver-prepare' -ScriptBlock $prepare
+  Set-Status 'Creating a restore point before driver cleanup in the background...'
 }
 function Open-SelectedDriverLocation {
   $selected=@($script:DriverList.SelectedItems | ForEach-Object {$_.Tag})
@@ -492,8 +480,7 @@ function Get-StartupEntries {
   }
   return @($entries | Sort-Object @{Expression='Enabled';Descending=$true},Name)
 }
-function Refresh-StartupList {
-  $script:StartupEntries=Get-StartupEntries
+function Render-StartupList {
   $filter=$script:StartupSearch.Text.Trim()
   $script:StartupList.BeginUpdate();$script:StartupList.Items.Clear()
   foreach($entry in $script:StartupEntries) {
@@ -510,9 +497,40 @@ function Refresh-StartupList {
   $enabled=@($script:StartupEntries | Where-Object {$_.Enabled}).Count
   $disabled=@($script:StartupEntries | Where-Object {-not $_.Enabled}).Count
   $script:StartupCountLabel.Text=('Enabled: {0} | Disabled by Tweak ybx: {1}' -f $enabled,$disabled)
-  $script:StartupBefore.Text=('Before: {0} enabled at sign-in' -f $enabled)
-  $script:StartupAfter.Text='After: use Disable or Restore to compare.'
-  Set-Status 'Startup list refreshed.'
+}
+function New-StartupInventoryWorker {
+  return {
+    param([string]$BackupPath)
+    $entries=@();$runPath='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    if(Test-Path -LiteralPath $runPath) {
+      $key=Get-Item -LiteralPath $runPath
+      foreach($name in $key.GetValueNames()) {
+        if([string]::IsNullOrWhiteSpace($name)){continue}
+        $value=$key.GetValue($name,$null,'DoNotExpandEnvironmentNames')
+        $entries+=@{Name=$name;Location='Current user Run';Command=[string]$value;Kind='Registry';RegistryPath=$runPath;Value=$value;ValueKind=$key.GetValueKind($name).ToString();FilePath='';Enabled=$true;Identity=('Registry|{0}|{1}' -f $runPath,$name)}
+      }
+    }
+    $folder=Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup'
+    if(Test-Path -LiteralPath $folder){foreach($file in (Get-ChildItem -LiteralPath $folder -File -ErrorAction SilentlyContinue)){$entries+=@{Name=$file.BaseName;Location='Current user Startup folder';Command=$file.Name;Kind='File';RegistryPath='';Value='';ValueKind='';FilePath=$file.FullName;Enabled=$true;Identity=('File|{0}' -f $file.FullName)}}}
+    if(Test-Path -LiteralPath $BackupPath){try{foreach($record in @(Get-Content -LiteralPath $BackupPath -Raw | ConvertFrom-Json)){$entries+=@{Name=[string]$record.Name;Location=[string]$record.Location;Command=[string]$record.Command;Kind=[string]$record.Kind;RegistryPath=[string]$record.RegistryPath;Value=$record.Value;ValueKind=[string]$record.ValueKind;FilePath=[string]$record.FilePath;DisabledPath=[string]$record.DisabledPath;Enabled=$false;Identity=[string]$record.Identity}}}catch{}}
+    [pscustomobject]@{Entries=@($entries | Sort-Object @{Expression='Enabled';Descending=$true},Name)}
+  }
+}
+function Refresh-StartupList {
+  Set-Status 'Refreshing startup inventory in the background...'
+  Start-UiBackgroundTask -Name 'startup' -ScriptBlock $script:StartupInventoryWorker -Arguments @($script:StartupBackupFile)
+}
+function Apply-StartupInventory($Payload) {
+  $script:StartupEntries=@($Payload.Entries)
+  Render-StartupList
+  if(-not $script:StartupComparisonReady) {
+    $enabled=@($script:StartupEntries | Where-Object {$_.Enabled}).Count
+    $script:StartupBefore.Text=('Before: {0} enabled at sign-in' -f $enabled)
+    $script:StartupAfter.Text='After: use Disable or Restore to compare.'
+    $script:StartupComparisonReady=$true
+  }
+  Update-DashboardCounts
+  Set-Status 'Startup inventory refreshed.'
 }
 function Disable-SelectedStartup {
   $selected=@($script:StartupList.CheckedItems | ForEach-Object {$_.Tag} | Where-Object {$_.Enabled})
@@ -537,7 +555,7 @@ function Disable-SelectedStartup {
   Save-DisabledStartupRecords $records
   Refresh-StartupList
   Update-Dashboard
-  $after=@($script:StartupEntries | Where-Object {$_.Enabled}).Count
+  $after=[Math]::Max(0,$before-$done)
   $script:StartupBefore.Text=('Before: {0} enabled at sign-in' -f $before)
   $script:StartupAfter.Text=('After:  {0} enabled | {1} disabled' -f $after,$done)
   Set-Status ('Startup changes complete. Disabled: {0}.' -f $done)
@@ -565,7 +583,7 @@ function Restore-SelectedStartup {
   Save-DisabledStartupRecords $records
   Refresh-StartupList
   Update-Dashboard
-  $after=@($script:StartupEntries | Where-Object {$_.Enabled}).Count
+  $after=$before+$restored
   $script:StartupBefore.Text=('Before: {0} enabled at sign-in' -f $before)
   $script:StartupAfter.Text=('After:  {0} enabled | {1} restored' -f $after,$restored)
   Set-Status ('Startup restore complete. Restored: {0}.' -f $restored)
@@ -821,17 +839,16 @@ function Start-CatalogPackageJob([string]$Action,[object[]]$Apps,[string]$Manage
   } catch {Show-Notice $_.Exception.Message 'Package task error' 'Error'}
 }
 function Get-SystemSummary {
-  $apps=Get-InstalledApps
-  $free='Unknown'
-  try { $drive=Get-PSDrive -Name $env:SystemDrive.Substring(0,1); $free=('{0:N1} GB' -f ($drive.Free/1GB)) } catch { }
-  return @{Count=$apps.Count;Free=$free}
+  $count=@($script:AppEntries).Count
+  $free=[string]$script:DashboardFree
+  if([string]::IsNullOrWhiteSpace($free)) { $free='Loading...' }
+  return @{Count=$count;Free=$free}
 }
 function Update-AppComparison([hashtable]$Before,[hashtable]$After) {
   $script:CompareBefore.Text=('Before: {0} apps | {1} free on Windows drive' -f $Before.Count,$Before.Free)
   $script:CompareAfter.Text=('After:  {0} apps | {1} free on Windows drive' -f $After.Count,$After.Free)
 }
-function Refresh-AppList {
-  $script:AppEntries=Get-InstalledApps
+function Render-AppList {
   $filter=$script:AppSearch.Text.Trim()
   $script:AppList.BeginUpdate();$script:AppList.Items.Clear()
   foreach($app in $script:AppEntries) {
@@ -845,13 +862,40 @@ function Refresh-AppList {
     [void]$script:AppList.Items.Add($row)
   }
   $script:AppList.EndUpdate()
-  $summary=Get-SystemSummary
   $script:AppCountLabel.Text=('Detected: {0} apps | Removable: {1}' -f $script:AppEntries.Count,(@($script:AppEntries | Where-Object {$_.CanRemove}).Count))
-  $script:CompareBefore.Text=('Before: {0} apps | {1} free on Windows drive' -f $summary.Count,$summary.Free)
-  $script:CompareAfter.Text='After: Refresh after removing apps to compare.'
-  Set-Status 'Application list refreshed.'
+  if(-not $script:PendingAppComparison) {
+    $summary=Get-SystemSummary
+    $script:CompareBefore.Text=('Before: {0} apps | {1} free on Windows drive' -f $summary.Count,$summary.Free)
+    $script:CompareAfter.Text='After: Refresh after removing apps to compare.'
+  }
 }
-function Invoke-DesktopUninstaller([hashtable]$App) {
+function Refresh-AppList {
+  if($script:AppInventoryReady) { Set-Status 'Refreshing installed app inventory in the background...' }
+  else { Set-Status 'Loading installed app inventory...' }
+  Start-UiBackgroundTask -Name 'apps' -ScriptBlock $script:AppInventoryWorker
+}
+function Apply-AppInventory($Payload) {
+  $script:AppEntries=@($Payload.Apps)
+  $script:DashboardFree=[string]$Payload.Free
+  $script:AppInventoryReady=$true
+  Render-AppList
+  Update-DashboardCounts
+  if($script:PendingAppComparison -and $script:PendingAppComparison.ContainsKey('Removed') -and $script:PendingAppComparison.ContainsKey('Failed')) {
+    $pending=$script:PendingAppComparison
+    $after=Get-SystemSummary
+    Update-AppComparison $pending.Before $after
+    $script:CompareAfter.Text=('After: {0} apps | {1} free on Windows drive | {2} removed | {3} failed' -f $after.Count,$after.Free,$pending.Removed,$pending.Failed)
+    $script:PendingAppComparison=$null
+    Update-Dashboard
+  }
+  Set-Status 'Installed app inventory refreshed.'
+}
+function New-InstalledAppsWorker {
+  $definition=(Get-Command Get-InstalledApps -CommandType Function).Definition
+  $source="function Get-InstalledApps {`n$definition`n}`n`$apps=@(Get-InstalledApps);`$free='Unknown';try {`$drive=Get-PSDrive -Name `$env:SystemDrive.Substring(0,1);`$free=('{0:N1} GB' -f (`$drive.Free/1GB))} catch {};[pscustomobject]@{Apps=`$apps;Free=`$free}"
+  return [scriptblock]::Create($source)
+}
+function Invoke-DesktopUninstaller([object]$App) {
   $command=[Environment]::ExpandEnvironmentVariables($App.UninstallString).Trim()
   if($command -match '(?i)msiexec(?:\.exe)?\s+/[iIxX]\s*\{([0-9a-fA-F-]{36})\}') {
     $arguments='/x {'+$Matches[1]+'}'
@@ -877,21 +921,13 @@ function Uninstall-SelectedApps {
   $answer=[System.Windows.Forms.MessageBox]::Show($message,'Confirm app removal',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2)
   if($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
   $before=Get-SystemSummary
-  $removed=0;$failed=0
-  foreach($app in $removable) {
-    Set-Status ('Uninstalling {0}...' -f $app.Name)
-    try {
-      if($app.Type -eq 'Store app') { Remove-AppxPackage -Package $app.PackageFullName -ErrorAction Stop }
-      else { $process=Invoke-DesktopUninstaller $app; if($process.ExitCode -eq 0 -or $process.ExitCode -eq 3010) {$removed++}else{$failed++} }
-      if($app.Type -eq 'Store app') { $removed++ }
-    } catch { $failed++ }
-  }
-  Refresh-AppList
-  $after=Get-SystemSummary
-  Update-AppComparison $before $after
-  Update-Dashboard
-  $script:CompareAfter.Text=('After: {0} apps | {1} free on Windows drive | {2} removed | {3} failed' -f $after.Count,$after.Free,$removed,$failed)
-  Set-Status ('Batch complete. Removed: {0}; failed or skipped: {1}.' -f $removed,($failed+$protected.Count))
+  $uninstallerDefinition=(Get-Command Invoke-DesktopUninstaller -CommandType Function).Definition
+  $workerSource="param([string]`$Json)`nfunction Invoke-DesktopUninstaller([object]`$App) {`n$uninstallerDefinition`n}`n`$apps=@(`$Json | ConvertFrom-Json);`$removed=0;`$failed=0;foreach(`$app in `$apps){try{if(`$app.Type -eq 'Store app'){Remove-AppxPackage -Package `$app.PackageFullName -ErrorAction Stop;`$removed++}else{`$process=Invoke-DesktopUninstaller `$app;if(`$process.ExitCode -eq 0 -or `$process.ExitCode -eq 3010){`$removed++}else{`$failed++}}}catch{`$failed++}};[pscustomobject]@{Removed=`$removed;Failed=`$failed}"
+  $worker=[scriptblock]::Create($workerSource)
+  $script:PendingAppComparison=@{Before=$before;Protected=$protected.Count}
+  $json=ConvertTo-Json -InputObject @($removable) -Depth 6 -Compress
+  Start-UiBackgroundTask -Name 'uninstall' -ScriptBlock $worker -Arguments @($json)
+  Set-Status ('Removing {0} selected apps in the background...' -f $removable.Count)
 }
 
 $script:Form=New-Object System.Windows.Forms.Form
@@ -1024,22 +1060,14 @@ function New-InfoCard([string]$Caption,[string]$Key,[int]$X,[int]$Y,[int]$Width=
 $refreshDashboard=New-Button 'Refresh dashboard' 24 484 190
 $overviewTab.Controls.Add($refreshDashboard)
 $overviewTab.Controls.Add((New-Label -Text 'The dashboard reads local Windows information only. It does not send a report. Thanks for using Tweak ybx.' -X 24 -Y 530 -Width 1000 -Height 40 -Size 9))
+function Update-DashboardCounts {
+  if($script:DashboardLabels.Apps){$script:DashboardLabels.Apps.Text=[string]@($script:AppEntries).Count}
+  if($script:DashboardLabels.Startup){$script:DashboardLabels.Startup.Text=[string]@($script:StartupEntries | Where-Object {$_.Enabled}).Count}
+}
 function Update-Dashboard {
-  try {
-    $os=Get-CimInstance Win32_OperatingSystem
-    $cpu=Get-CimInstance Win32_Processor | Select-Object -First 1
-    $gpu=Get-CimInstance Win32_VideoController | Select-Object -First 1
-    $drive=Get-PSDrive -Name $env:SystemDrive.Substring(0,1)
-    $apps=Get-InstalledApps
-    $startup=Get-StartupEntries | Where-Object {$_.Enabled}
-    $script:DashboardLabels.Windows.Text=('{0} ({1})' -f $os.Caption,$os.Version)
-    $script:DashboardLabels.CPU.Text=[string]$cpu.Name
-    $script:DashboardLabels.Memory.Text=('{0:N1} GB' -f ($os.TotalVisibleMemorySize/1MB))
-    $script:DashboardLabels.Disk.Text=('{0:N1} GB free' -f ($drive.Free/1GB))
-    $script:DashboardLabels.Apps.Text=[string]$apps.Count
-    $script:DashboardLabels.Startup.Text=[string]@($startup).Count
-    $script:DashboardLabels.GPU.Text=if($gpu){[string]$gpu.Name}else{'Not detected'}
-  } catch { Set-Status ('Dashboard could not load all system details: {0}' -f $_.Exception.Message) }
+  Update-DashboardCounts
+  Set-Status 'Refreshing device details in the background...'
+  Start-UiBackgroundTask -Name 'dashboard' -ScriptBlock $script:DashboardWorker
 }
 $refreshDashboard.Add_Click({if(Confirm-Action 'Refresh dashboard' 'Reads Windows version, CPU, graphics card, memory, installed app count, startup count, and free space. It does not change settings.') {Update-Dashboard;Set-Status 'Dashboard refreshed.'}})
 
@@ -1196,7 +1224,7 @@ $script:CatalogGrid.Add_MouseWheel({param($sender,$eventArgs)Invoke-CatalogWheel
 $script:CatalogGrid.Add_SizeChanged({Set-CatalogGridLayout;Load-VisibleCatalogIcons})
 $script:CatalogTips=New-Object System.Windows.Forms.ToolTip
 $script:CatalogTips.AutoPopDelay=12000;$script:CatalogTips.InitialDelay=450;$script:CatalogTips.ReshowDelay=100
-$script:CatalogSearch.Add_TextChanged({Render-AppCatalog})
+$script:CatalogSearch.Add_TextChanged({$script:CatalogRenderTimer.Stop();$script:CatalogRenderTimer.Start()})
 $script:Form.KeyPreview=$true
 $script:Form.Add_KeyDown({param($sender,$eventArgs)if(-not $eventArgs.Control){return};if($eventArgs.KeyCode -eq [System.Windows.Forms.Keys]::Add -or $eventArgs.KeyCode -eq [System.Windows.Forms.Keys]::Oemplus){Set-AppZoom 10;$eventArgs.Handled=$true}elseif($eventArgs.KeyCode -eq [System.Windows.Forms.Keys]::Subtract -or $eventArgs.KeyCode -eq [System.Windows.Forms.Keys]::OemMinus){Set-AppZoom -10;$eventArgs.Handled=$true}})
 $wingetRadio.Add_CheckedChanged({if($wingetRadio.Checked){$script:CatalogManager='WinGet'}})
@@ -1325,7 +1353,112 @@ $script:AppList.Add_ItemCheck({
     if($row.Tag.Name -match 'Edge') { Show-Notice 'Microsoft identifies Edge as a core Windows component. Removing it can break widgets and web apps, so this tool protects it from bulk removal. Use Default browser in the System tab to choose another browser.' 'Microsoft Edge is protected' 'Warning' }
   }
 })
-$script:AppSearch.Add_TextChanged({Refresh-AppList})
+$script:AppEntries=@();$script:StartupEntries=@();$script:AppInventoryReady=$false;$script:DashboardFree=''
+$script:PendingAppComparison=$null;$script:StartupComparisonReady=$false;$script:BackgroundJobs=@{}
+$script:AppInventoryWorker=New-InstalledAppsWorker
+$script:StartupInventoryWorker=New-StartupInventoryWorker
+$driverDefinition=(Get-Command Get-OldDisplayDrivers -CommandType Function).Definition
+$script:DriverInventoryWorker=[scriptblock]::Create("function Get-OldDisplayDrivers {`n$driverDefinition`n}`n[pscustomobject]@{Drivers=@(Get-OldDisplayDrivers)}")
+$script:DashboardWorker={
+  $os=$null;$cpu=$null;$gpu=$null;$drive=$null
+  try{$os=Get-CimInstance Win32_OperatingSystem -ErrorAction Stop}catch{}
+  try{$cpu=Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1}catch{}
+  try{$gpu=Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Select-Object -First 1}catch{}
+  try{$drive=Get-PSDrive -Name $env:SystemDrive.Substring(0,1) -ErrorAction Stop}catch{}
+  $memory='Unknown';if($os){$memory='{0:N1} GB' -f ($os.TotalVisibleMemorySize/1MB)}
+  $free='Unknown';$disk='Unknown';if($drive){$free='{0:N1} GB' -f ($drive.Free/1GB);$disk=$free+' free'}
+  [pscustomobject]@{Windows=$(if($os){'{0} ({1})' -f $os.Caption,$os.Version}else{'Not available'});CPU=$(if($cpu){[string]$cpu.Name}else{'Not available'});Memory=$memory;Disk=$disk;Free=$free;GPU=$(if($gpu){[string]$gpu.Name}else{'Not detected'})}
+}
+$script:DriverRemoveWorker={param([string]$Json)$drivers=@($Json|ConvertFrom-Json);$removed=0;$failed=0;foreach($driver in $drivers){$null=& pnputil.exe /delete-driver ([string]$driver.PublishedName) 2>&1;if($LASTEXITCODE -eq 0){$removed++}else{$failed++}};[pscustomobject]@{Removed=$removed;Failed=$failed}}
+function Start-UiBackgroundTask {
+  param([string]$Name,[scriptblock]$ScriptBlock,[object[]]$Arguments=@())
+  if($script:BackgroundJobs.ContainsKey($Name)) {
+    $old=$script:BackgroundJobs[$Name]
+    if($old.State -eq 'Running'){Stop-Job -Job $old -ErrorAction SilentlyContinue}
+    Remove-Job -Job $old -Force -ErrorAction SilentlyContinue
+    [void]$script:BackgroundJobs.Remove($Name)
+  }
+  try {
+    if($Arguments.Count){$job=Start-Job -ScriptBlock $ScriptBlock -ArgumentList $Arguments -ErrorAction Stop}
+    else{$job=Start-Job -ScriptBlock $ScriptBlock -ErrorAction Stop}
+    $script:BackgroundJobs[$Name]=$job
+    if($script:BackgroundPollTimer -and -not $script:BackgroundPollTimer.Enabled){$script:BackgroundPollTimer.Start()}
+  } catch { Set-Status ('Could not start background task: {0}' -f $_.Exception.Message) }
+}
+$script:BackgroundPollTimer=New-Object System.Windows.Forms.Timer
+$script:BackgroundPollTimer.Interval=250
+$script:CatalogRenderTimer=New-Object System.Windows.Forms.Timer
+$script:CatalogRenderTimer.Interval=250
+$script:CatalogRenderTimer.Add_Tick({$script:CatalogRenderTimer.Stop();Render-AppCatalog})
+$script:AppSearchTimer=New-Object System.Windows.Forms.Timer
+$script:AppSearchTimer.Interval=180
+$script:AppSearchTimer.Add_Tick({$script:AppSearchTimer.Stop();Render-AppList})
+$script:StartupSearchTimer=New-Object System.Windows.Forms.Timer
+$script:StartupSearchTimer.Interval=180
+$script:StartupSearchTimer.Add_Tick({$script:StartupSearchTimer.Stop();Render-StartupList})
+$script:BackgroundPollTimer.Add_Tick({
+  foreach($name in @($script:BackgroundJobs.Keys)) {
+    $job=$script:BackgroundJobs[$name]
+    if([string]$job.State -notin @('Completed','Failed','Stopped')){continue}
+    $output=@();$failure=''
+    try {$output=@(Receive-Job -Job $job -ErrorAction SilentlyContinue)}catch{$failure=$_.Exception.Message}
+    if($job.State -ne 'Completed' -and -not $failure){$failure=[string]$job.ChildJobs[0].JobStateInfo.Reason}
+    Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+    [void]$script:BackgroundJobs.Remove($name)
+    if($failure -or -not $output.Count) {
+      if($name -eq 'apps'){$script:AppCountLabel.Text='App inventory could not be loaded.'}
+      Set-Status ("Background task '$name' failed. " + $failure)
+      continue
+    }
+    $payload=$output[-1]
+    switch($name) {
+      'apps' { Apply-AppInventory $payload }
+      'startup' { Apply-StartupInventory $payload }
+      'drivers' { Apply-DriverInventory $payload }
+      'temp-clean' {Set-Status ('Temporary cleanup finished. Items removed: {0}; files in use or protected were skipped.' -f $payload.Removed);Show-Notice ('Temporary file cleanup finished. Items removed: {0}. Files in use were skipped.' -f $payload.Removed)}
+      'shader-clean' {$script:ShaderResult.Text=('Last cleanup: {0} cache items removed | about {1:N1} MB' -f $payload.Removed,$payload.FreedMb);Set-Status 'DirectX shader cache cleanup finished.';Show-Notice ('Shader cache cleanup finished. Windows and games will rebuild it. Approximate cache size before cleanup: {0:N1} MB.' -f $payload.FreedMb)}
+      'restore-point' {if($payload.Created){Set-Status 'Restore point created.';Show-Notice 'Windows created a restore point.'}else{Set-Status 'Windows could not create a restore point.';Show-Notice ('Windows could not create a restore point. '+$payload.Error) 'Restore point unavailable' 'Warning'}}
+      'tweak-restore-point' {
+        $continue=$true
+        if(-not $payload.Created){$answer=[System.Windows.Forms.MessageBox]::Show('Windows could not create a restore point. Continue with the saved registry backup only?','Restore point unavailable',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2);$continue=($answer -eq [System.Windows.Forms.DialogResult]::Yes)}
+        if($continue){Complete-ApplyTweaks @($script:PendingTweaks)}else{Set-Status 'Canceled. No tweaks were applied.'}
+        $script:PendingTweaks=@()
+      }
+      'driver-prepare' {
+        $continue=[bool]$payload.Created
+        if(-not $continue){$answer=[System.Windows.Forms.MessageBox]::Show('Windows could not create a restore point. Continue with NVIDIA driver package removal anyway? Keep a current NVIDIA installer available.','Restore point unavailable',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2);$continue=($answer -eq [System.Windows.Forms.DialogResult]::Yes)}
+        if($continue){Start-UiBackgroundTask -Name 'driver-remove' -ScriptBlock $script:DriverRemoveWorker -Arguments @($script:PendingDriverRemovalJson);Set-Status 'Removing selected NVIDIA packages in the background...'}else{Set-Status 'Driver removal canceled because a restore point was unavailable.';$script:PendingDriverRemovalJson=$null}
+      }
+      'driver-remove' {Refresh-DriverList;Show-Notice ('Removal finished. Removed: {0}; not removed: {1}. Windows can refuse packages it still needs.' -f $payload.Removed,$payload.Failed);$script:PendingDriverRemovalJson=$null}
+      'mpo-restore-point' {$continue=[bool]$payload.Created;if(-not $continue){$answer=[System.Windows.Forms.MessageBox]::Show('Windows could not create a restore point. Continue with the saved registry backup only?','Restore point unavailable',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2);$continue=($answer -eq [System.Windows.Forms.DialogResult]::Yes)};if($continue){$mode=$script:PendingMpoMode;$script:PendingMpoMode=$null;Apply-MpoSetting $mode -SkipPreparation}else{Set-Status 'Display change canceled because a restore point was unavailable.';$script:PendingMpoMode=$null}}
+      'ultimate-restore-point' {$continue=[bool]$payload.Created;if(-not $continue){$answer=[System.Windows.Forms.MessageBox]::Show('Windows could not create a restore point. Continue with the saved power-plan backup only?','Restore point unavailable',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2);$continue=($answer -eq [System.Windows.Forms.DialogResult]::Yes)};if($continue){Enable-UltimatePlan -SkipPreparation}else{Set-Status 'Power plan change canceled because a restore point was unavailable.'}}
+      'dashboard' {
+        $script:DashboardLabels.Windows.Text=[string]$payload.Windows
+        $script:DashboardLabels.CPU.Text=[string]$payload.CPU
+        $script:DashboardLabels.Memory.Text=[string]$payload.Memory
+        $script:DashboardLabels.Disk.Text=[string]$payload.Disk
+        $script:DashboardLabels.GPU.Text=[string]$payload.GPU
+        $script:DashboardFree=[string]$payload.Free
+        Update-DashboardCounts
+        Set-Status 'Dashboard refreshed.'
+      }
+      'uninstall' {
+        if($script:PendingAppComparison){$script:PendingAppComparison.Removed=[int]$payload.Removed;$script:PendingAppComparison.Failed=([int]$payload.Failed+$script:PendingAppComparison.Protected)}
+        Set-Status ('Batch uninstall finished. Removed: {0}; failed or protected: {1}.' -f $payload.Removed,([int]$payload.Failed+$script:PendingAppComparison.Protected))
+        Refresh-AppList
+      }
+    }
+  }
+  if($script:BackgroundJobs.Count -eq 0){$script:BackgroundPollTimer.Stop()}
+})
+$script:Form.Add_FormClosed({
+  if($script:BackgroundPollTimer){$script:BackgroundPollTimer.Stop();$script:BackgroundPollTimer.Dispose()}
+  if($script:CatalogRenderTimer){$script:CatalogRenderTimer.Stop();$script:CatalogRenderTimer.Dispose()}
+  if($script:AppSearchTimer){$script:AppSearchTimer.Stop();$script:AppSearchTimer.Dispose()}
+  if($script:StartupSearchTimer){$script:StartupSearchTimer.Stop();$script:StartupSearchTimer.Dispose()}
+  foreach($job in @($script:BackgroundJobs.Values)){if($job.State -eq 'Running'){Stop-Job -Job $job -ErrorAction SilentlyContinue};Remove-Job -Job $job -Force -ErrorAction SilentlyContinue}
+})
+$script:AppSearch.Add_TextChanged({$script:AppSearchTimer.Stop();$script:AppSearchTimer.Start()})
 $refreshApps.Add_Click({if(Confirm-Action 'Refresh app list' 'Reads installed app names and publishers again. It does not remove apps.') {Refresh-AppList}})
 $allAppsButton.Add_Click({if(Confirm-Action 'Select visible apps' 'Checks removable apps currently visible in the list. This only changes selection; nothing is uninstalled.') {foreach($row in $script:AppList.Items){$row.Checked=($row.Tag.CanRemove -and -not $row.Tag.Protected)};Set-Status 'All visible removable apps selected. Review before uninstalling.'}})
 $clearAppsButton.Add_Click({if(Confirm-Action 'Clear app selection' 'Unchecks the selected app rows. It does not change installed apps.') {foreach($row in $script:AppList.Items){$row.Checked=$false};Set-Status 'Selection cleared.'}})
@@ -1360,7 +1493,7 @@ $clearStartupButton=New-Button 'Clear selection' 12 278 220
 $startupSide.Controls.AddRange([System.Windows.Forms.Control[]]@($selectStartupButton,$disableStartupButton,$restoreStartupButton,$clearStartupButton))
 $startupSide.Controls.Add((New-Label 'Only current-user Run entries and Startup-folder shortcuts are managed.' 12 326 224 42 9))
 $startupTab.Controls.Add((New-Label 'Disabling an item removes its auto-start entry; the saved copy can be restored from this tab.' 20 493 950 34 9))
-$script:StartupSearch.Add_TextChanged({Refresh-StartupList})
+$script:StartupSearch.Add_TextChanged({$script:StartupSearchTimer.Stop();$script:StartupSearchTimer.Start()})
 $refreshStartup.Add_Click({if(Confirm-Action 'Refresh startup list' 'Reads this account current startup entries again. It does not enable or disable anything.') {Refresh-StartupList}})
 $selectStartupButton.Add_Click({if(Confirm-Action 'Select enabled startup items' 'Checks startup items currently enabled for this account. It does not disable them.') {foreach($row in $script:StartupList.Items){$row.Checked=[bool]$row.Tag.Enabled};Set-Status 'Enabled startup items selected.'}})
 $disableStartupButton.Add_Click({Disable-SelectedStartup})
@@ -1448,8 +1581,9 @@ $recoveryTab.Controls.Add((New-Label 'The saved settings backup does not restore
 $pointButton.Add_Click({
   if(-not (Confirm-Action 'Create a restore point' 'Asks Windows to save a restore point now. This requires System Protection and available disk space.')) { return }
   if(-not (Is-Admin)) { Relaunch-Admin '-CreatePointOnStart'; return }
-  if(New-RestorePoint) {Set-Status 'Restore point created.';Show-Notice 'Windows created a restore point.'}
-  else {Set-Status 'Windows could not create a restore point.';Show-Notice 'Windows could not create a restore point. Check that System Protection is enabled and disk space is available.' 'Restore point unavailable' 'Warning'}
+  $worker={try{Checkpoint-Computer -Description 'Tweak ybx - Before changes' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop;[pscustomobject]@{Created=$true;Error=''}}catch{[pscustomobject]@{Created=$false;Error=$_.Exception.Message}}}
+  Start-UiBackgroundTask -Name 'restore-point' -ScriptBlock $worker
+  Set-Status 'Creating a restore point in the background...'
 })
 $restoreButton.Add_Click({Restore-SavedSettings})
 
@@ -1475,6 +1609,7 @@ if($CreatePointOnStart) {
   exit
 }
 
+Set-Status 'Loading device and app information in the background...'
 Refresh-AppList
 Refresh-StartupList
 Update-Dashboard
