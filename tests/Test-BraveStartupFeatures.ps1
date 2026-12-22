@@ -42,7 +42,7 @@ if($script:StartupSearchTimer.Enabled -or $script:StartupList.Items.Count -ne 3 
 Select-StartupVendor 'Logitech'
 if($script:StartupList.Items[0].Checked -or -not $script:StartupList.Items[1].Checked -or $script:StartupList.Items[2].Checked){throw 'Logitech quick selection did not select only its matching startup entry.'}
 
-foreach($required in @("Name='BraveAIChatEnabled';Value=0;Kind='DWord'","Name='BraveNewsDisabled';Value=1;Kind='DWord'",'function Apply-BraveCleanup','function Restore-BraveCleanup','$braveCleanupButton.Add_Click({Apply-BraveCleanup})','$restoreBraveButton.Add_Click({Restore-BraveCleanup})','Brave cleanup','Restore Brave settings')) {
+foreach($required in @("Name='BraveAIChatEnabled';Value=0;Kind='DWord'","Name='BraveNewsDisabled';Value=1;Kind='DWord'",'function Apply-BraveCleanup','function Restore-BraveCleanup','Get-ItemPropertyValue','Menu > Exit','brave://policy','$braveCleanupButton.Add_Click({Apply-BraveCleanup})','$restoreBraveButton.Add_Click({Restore-BraveCleanup})','Brave cleanup','Restore Brave settings')) {
   if($source.IndexOf($required,[StringComparison]::Ordinal) -lt 0){throw ('Missing Brave cleanup behavior: '+$required)}
 }
 $validSnapshot=[pscustomobject]@{Registry=@(

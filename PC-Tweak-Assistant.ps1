@@ -242,16 +242,6 @@ function Get-UiGlyphImage([string]$Name,[int]$Size=32) {
         Draw-UiOutline $graphics $pen 5 13 6 6 1.2;Draw-UiOutline $graphics $pen 13 13 6 6 1.2
         Draw-UiSegment $graphics $pen 15 16 17 16
       }
-      'Windows AI' {
-        Draw-UiOutline $graphics $pen 6 6 12 12 2
-        Draw-UiOutline $graphics $pen 9 9 6 6 1
-        foreach($position in @(9,12,15)) {
-          Draw-UiSegment $graphics $pen $position 4 $position 6
-          Draw-UiSegment $graphics $pen $position 18 $position 20
-          Draw-UiSegment $graphics $pen 4 $position 6 $position
-          Draw-UiSegment $graphics $pen 18 $position 20 $position
-        }
-      }
       'Startup' {
         $graphics.DrawArc($pen,[single]5,[single]6,[single]14,[single]14,[single] -55,[single]290)
         Draw-UiSegment $graphics $pen 12 4 12 12
@@ -566,7 +556,7 @@ function Save-BraveFeatureBackup {
   ConvertTo-Json -InputObject @{Registry=@($records);SavedAt=(Get-Date).ToString('o')} -Depth 6 | Set-Content -LiteralPath $script:BraveFeatureBackupFile -Encoding UTF8
 }
 function Apply-BraveCleanup {
-  $description='This applies both changes to the current Windows account:'+[Environment]::NewLine+[Environment]::NewLine+'• Disable Brave Leo AI Chat: removes the Leo chat entry from the sidebar and address-bar integration.'+[Environment]::NewLine+'• Disable Brave News: removes the news feed from Brave New Tab.'+[Environment]::NewLine+[Environment]::NewLine+'Brave must be restarted. While these supported Brave policies are active, Brave may show “managed by your organization.” The saved values can be restored from this same page.'
+  $description='This applies both changes to the current Windows account:'+[Environment]::NewLine+[Environment]::NewLine+'• Disable Brave Leo AI Chat: removes the Leo chat entry from the sidebar and address-bar integration.'+[Environment]::NewLine+'• Disable Brave News: removes the news feed from Brave New Tab.'+[Environment]::NewLine+[Environment]::NewLine+'The current Brave window will not change immediately. After applying, choose Menu > Exit to close every Brave process, then open Brave again. You can confirm the policies at brave://policy. While these supported Brave policies are active, Brave may show “managed by your organization.” The saved values can be restored from this same page.'
   if(-not (Confirm-Action 'Apply Brave cleanup' $description 'Use Restore Brave settings here to return both options to their saved values.')) { Set-Status 'Canceled. Brave settings were not changed.';return }
   if(-not (Is-Admin)) { Show-Notice 'Reopen Tweak ybx as Administrator before applying the Brave settings.' 'Administrator permission required' 'Warning';return }
   try {
@@ -574,10 +564,12 @@ function Apply-BraveCleanup {
     foreach($definition in $script:BraveFeatureValues) {
       New-Item -Path $definition.Path -Force | Out-Null
       Set-ItemProperty -LiteralPath $definition.Path -Name $definition.Name -Type $definition.Kind -Value $definition.Value -ErrorAction Stop
+      $writtenValue=Get-ItemPropertyValue -LiteralPath $definition.Path -Name $definition.Name -ErrorAction Stop
+      if([int]$writtenValue -ne [int]$definition.Value) { throw ('Brave policy verification failed: '+$definition.Name) }
     }
-    Set-Status 'Brave cleanup applied. Restart Brave to turn off Leo and Brave News.'
-    Add-ChangeHistory 'Apply Brave cleanup' 'Completed' $true 'Disabled Brave Leo AI Chat (sidebar and address-bar integration) and the Brave News New Tab feed for the current Windows account.'
-    Show-Notice 'Brave Leo AI Chat and Brave News are now disabled for this Windows account. Restart Brave to apply. Use Restore Brave settings to undo.' 'Brave cleanup applied'
+    Set-Status 'Brave policies saved. Exit Brave completely, then reopen it to turn off Leo and Brave News.'
+    Add-ChangeHistory 'Apply Brave cleanup' 'Completed' $true 'Saved and verified policies to disable Brave Leo AI Chat and the Brave News New Tab feed after fully exiting and reopening Brave.'
+    Show-Notice 'The Brave policy values were saved and verified. The current window may still show Leo. Choose Menu > Exit to close every Brave process, then open Brave again. Confirm BraveAIChatEnabled = false and BraveNewsDisabled = true at brave://policy. Use Restore Brave settings to undo.' 'Brave policies saved'
   } catch {
     Set-Status 'Could not apply the Brave cleanup settings.'
     Add-ChangeHistory 'Apply Brave cleanup' 'Failed' $false $_.Exception.Message
@@ -1367,7 +1359,6 @@ function Apply-AppInventory($Payload) {
   $script:DashboardFree=[string]$Payload.Free
   $script:AppInventoryReady=$true
   Render-AppList
-  if($script:AiAppSelect){Update-WindowsAiInventory}
   if($script:CatalogInstalledOnly){Render-AppCatalog}
   Update-DashboardCounts
   if($script:PendingAppComparison -and $script:PendingAppComparison.ContainsKey('Removed') -and $script:PendingAppComparison.ContainsKey('Failed')) {
@@ -1438,28 +1429,6 @@ function Get-CopilotBrandImage([int]$Size=32) {
     $source=[Drawing.Image]::FromFile($path)
     try {return (New-Object Drawing.Bitmap($source,$Size,$Size))} finally {$source.Dispose()}
   } catch {return $null}
-}
-function Update-WindowsAiInventory {
-  if(-not $script:AiAppSelect) {return}
-  $script:AiAppMatches=@()
-  if($script:AppInventoryReady) {
-    $script:AiAppMatches=@($script:AppEntries | Where-Object {
-      $_.Name -in @('Microsoft.Copilot','Microsoft.365Copilot','Microsoft Copilot','Microsoft 365 Copilot','Copilot') -and
-      ($_.Name -like 'Microsoft.*' -or $_.Publisher -match 'Microsoft')
-    } | Sort-Object Name)
-  }
-  $script:AiAppSelect.Items.Clear()
-  foreach($app in $script:AiAppMatches) {[void]$script:AiAppSelect.Items.Add(('{0}  |  {1}' -f $app.Name,$app.Type))}
-  if($script:AiAppMatches.Count -gt 0) {
-    $script:AiAppSelect.SelectedIndex=0
-    $script:AiAppStatus.Text='Select an installed Copilot app to review removal.'
-  } elseif($script:AppInventoryReady) {
-    $script:AiAppStatus.Text='No matching standalone Copilot app was detected.'
-  } else {
-    $script:AiAppStatus.Text='Loading installed apps...'
-  }
-  $index=$script:AiAppSelect.SelectedIndex
-  $script:AiRemoveButton.Enabled=($index -ge 0 -and $index -lt $script:AiAppMatches.Count -and $script:AiAppMatches[$index].CanRemove -and -not $script:AiAppMatches[$index].Protected)
 }
 function Open-WindowsFeaturePage($ControlInfo) {
   if(-not (Confirm-Action ('Open '+$ControlInfo.Title) $ControlInfo.Description 'Opening this page makes no changes. Review any changes in Windows or the app.')) {return}
@@ -1623,7 +1592,6 @@ function Set-AppZoom([int]$Delta) {
   if($script:DashboardCards){Update-OverviewLayout}
   if($script:SystemGroups){Update-SystemPageLayout}
   if($script:CatalogGrid){Update-InstallPageLayout}
-  if($script:AiFlow){Update-WindowsAiLayout}
 }
 $script:UIZoomOut=New-Button '-' 0 0 32;$script:UIZoomOut.Size=New-Object System.Drawing.Size(32,28);$script:UIZoomOut.Anchor='Top,Right'
 $script:UIZoomLabel=New-Label '100%' 0 0 44 28 9;$script:UIZoomLabel.TextAlign=[System.Drawing.ContentAlignment]::MiddleCenter;$script:UIZoomLabel.Anchor='Top,Right'
@@ -2015,7 +1983,7 @@ $mpoMode.BackColor=[System.Drawing.Color]::FromArgb(35,42,54);$mpoMode.ForeColor
 $tweaksTab.Controls.AddRange([System.Windows.Forms.Control[]]@($ultimateEnable,$ultimateDisable))
   $tweaksTab.Controls.Add((New-Label 'MPO can affect display behavior; restart may be needed. Ultimate Performance is intended for plugged-in desktops and can increase power use and heat.' 22 696 1030 34 9))
   $tweaksTab.Controls.Add((New-Label 'Brave AI and News' 22 744 240 24 11))
-  $tweaksTab.Controls.Add((New-Label 'One action disables Brave Leo AI Chat (sidebar and address bar) plus the Brave News feed on New Tab. Restart Brave to apply; restore the saved values here.' 22 774 1030 42 9))
+  $tweaksTab.Controls.Add((New-Label 'One action saves and verifies policies for Brave Leo AI Chat and Brave News. Then choose Brave Menu > Exit, reopen Brave, and confirm at brave://policy. Restore the saved values here.' 22 774 1030 42 9))
   $braveCleanupButton=New-Button 'Disable Brave AI & News' 22 824 205
   $restoreBraveButton=New-Button 'Restore Brave settings' 240 824 205
   $braveCleanupButton.BackColor=[System.Drawing.Color]::FromArgb(37,99,170)
@@ -2467,128 +2435,6 @@ $script:HistoryList.BackColor=[System.Drawing.Color]::FromArgb(29,35,46);$script
 [void]$script:HistoryList.Columns.Add('Change',250);[void]$script:HistoryList.Columns.Add('Time',165);[void]$script:HistoryList.Columns.Add('Result',145);[void]$script:HistoryList.Columns.Add('Restart required',170);$historyTab.Controls.Add($script:HistoryList)
 $refreshHistoryButton=New-Button 'Refresh history' 24 498 180;$historyTab.Controls.Add($refreshHistoryButton);$refreshHistoryButton.Add_Click({Refresh-ChangeHistory})
 Refresh-ChangeHistory
-
-$aiTab=New-Tab 'Windows AI'
-$script:AiHeader=New-Object System.Windows.Forms.Panel
-$script:AiHeader.Dock='Top';$script:AiHeader.Height=145
-$script:AiHeader.BackColor=[Drawing.Color]::FromArgb(29,35,46)
-$script:AiFlow=New-Object System.Windows.Forms.FlowLayoutPanel
-$script:AiFlow.Dock='Fill';$script:AiFlow.AutoScroll=$true;$script:AiFlow.WrapContents=$true
-$script:AiFlow.FlowDirection='LeftToRight';$script:AiFlow.BackColor=$aiTab.BackColor
-$aiTab.Controls.Add($script:AiFlow);$aiTab.Controls.Add($script:AiHeader)
-
-$script:AiLogo=New-Object System.Windows.Forms.PictureBox
-$script:AiLogo.SizeMode='Zoom';$script:AiLogo.Image=Get-CopilotBrandImage 48
-if(-not $script:AiLogo.Image){$script:AiLogo.Image=Get-UiGlyphImage 'Windows AI' 48}
-$script:AiHeader.Controls.Add($script:AiLogo)
-$script:AiTitle=New-Label 'Microsoft Copilot apps' 0 0 400 30 14
-$script:AiTitle.ForeColor=[Drawing.Color]::FromArgb(108,178,255)
-$script:AiStatus=New-Label 'Loading installed apps...' 0 0 600 25 9
-$script:AiAppStatus=$script:AiStatus
-$script:AiAppSelect=New-Object System.Windows.Forms.ComboBox
-$script:AiAppSelect.DropDownStyle='DropDownList'
-$script:AiAppSelect.BackColor=[Drawing.Color]::FromArgb(35,42,54);$script:AiAppSelect.ForeColor=[Drawing.Color]::White
-$script:AiRemoveButton=New-Button 'Uninstall selected' 0 0 155
-$script:AiRemoveButton.Enabled=$false
-$aiBrowse=New-Button 'Browse MS AI apps' 0 0 160
-$script:AiHeader.Controls.AddRange([System.Windows.Forms.Control[]]@($script:AiTitle,$script:AiStatus,$script:AiAppSelect,$script:AiRemoveButton,$aiBrowse))
-$script:AiAppSelect.Add_SelectedIndexChanged({
-  $index=$script:AiAppSelect.SelectedIndex
-  $script:AiRemoveButton.Enabled=($index -ge 0 -and $index -lt $script:AiAppMatches.Count -and $script:AiAppMatches[$index].CanRemove -and -not $script:AiAppMatches[$index].Protected)
-})
-$script:AiRemoveButton.Add_Click({
-  $index=$script:AiAppSelect.SelectedIndex
-  if($index -ge 0 -and $index -lt $script:AiAppMatches.Count){Uninstall-SelectedApps -Apps @($script:AiAppMatches[$index])}
-})
-$aiBrowse.Add_Click({
-  $script:CatalogInstalledOnly=$false;$script:CatalogFavoritesOnly=$false;$script:CatalogUpdatesOnly=$false
-  $installedCatalogButton.Text='Show installed apps';$favoriteCatalogButton.Text='Favorites only'
-  $updatesOnlyButton.Text='Updates only';$script:CatalogSearch.Text=''
-  $script:CatalogCategory='Microsoft AI'
-  foreach($button in $script:CatalogCategoryButtons.Values){$button.BackColor=[Drawing.Color]::FromArgb(45,57,74)}
-  $script:CatalogCategoryButtons['Microsoft AI'].BackColor=[Drawing.Color]::FromArgb(37,99,170)
-  $tabs.SelectedTab=$installTab
-  Render-AppCatalog
-})
-
-$script:AiCards=New-Object System.Collections.ArrayList
-foreach($feature in @(
-  @{Title='Text and image generation';Description='Controls whether supported apps can use Windows AI models. Open Privacy & security, then Text and image generation if available.';Destination='ms-settings:privacy';Action='Open privacy settings'},
-  @{Title='Recall and snapshots';Description='On supported Copilot+ PCs, Recall can save snapshots of your activity. Open Privacy & security, then Recall & snapshots to review saving.';Destination='ms-settings:privacy';Action='Open privacy settings'},
-  @{Title='Click to Do';Description='Lets you take actions on text and images on screen on supported PCs. Open Privacy & security, then Click to Do to change it.';Destination='ms-settings:privacy';Action='Open privacy settings'},
-  @{Title='Windows Studio Effects';Description='Camera effects such as background blur and automatic framing can use power. Select a supported camera to review its effects.';Destination='ms-settings:camera';Action='Open camera settings'},
-  @{Title='Copilot key';Description='On supported keyboards, choose what the Copilot key opens in Windows personalization settings.';Destination='ms-settings:personalization-textinput-copilot-hardwarekey';Action='Open key settings'},
-  @{Title='Paint AI features';Description='Paint offers AI features on supported versions and devices. Open Paint to review the features available in the app.';Destination='mspaint.exe';Action='Open Paint'},
-  @{Title='Notepad AI';Description='Rewrite and Summarize may be available in Notepad. Open Notepad and use its Settings page to turn AI features off or on when supported.';Destination='notepad.exe';Action='Open Notepad'},
-  @{Title='Photos AI features';Description='Image Creator and Restyle Image are available on supported PCs. Open Photos to review its available editing features.';Destination='ms-photos:';Action='Open Photos'}
-)) {
-  $panel=New-Object System.Windows.Forms.Panel
-  $panel.BackColor=[Drawing.Color]::FromArgb(29,35,46);$panel.BorderStyle='FixedSingle'
-  $heading=New-Label $feature.Title 0 0 300 28 12
-  $heading.ForeColor=[Drawing.Color]::FromArgb(108,178,255)
-  $description=New-Label $feature.Description 0 0 300 60 9
-  $description.AutoEllipsis=$false
-  $action=New-Button $feature.Action 0 0 170
-  $action.Tag=$feature
-  $action.Add_Click({param($sender,$eventArgs) Open-WindowsFeaturePage $sender.Tag})
-  $panel.Controls.AddRange([System.Windows.Forms.Control[]]@($heading,$description,$action))
-  [void]$script:AiCards.Add(@{Panel=$panel;Heading=$heading;Description=$description;Action=$action})
-  [void]$script:AiFlow.Controls.Add($panel)
-}
-function Update-WindowsAiLayout {
-  if($script:UiZoomBusy -or $script:AiLayoutBusy -or -not $script:AiFlow -or -not $aiTab){return}
-  $scale=1.0;if($script:AppZoom){$scale=$script:AppZoom/100.0}
-  $width=$aiTab.ClientSize.Width
-  if($width -lt 120){return}
-  $script:AiLayoutBusy=$true
-  try {
-    $pad=[Math]::Max(8,[int](14*$scale));$gap=[Math]::Max(5,[int](8*$scale))
-    $logo=[int](44*$scale);$titleHeight=[int](29*$scale);$statusHeight=[int](25*$scale)
-    $script:AiLogo.Bounds=New-Object Drawing.Rectangle($pad,$pad,$logo,$logo)
-    $titleX=$pad+$logo+$gap
-    $script:AiTitle.Bounds=New-Object Drawing.Rectangle($titleX,$pad,([Math]::Max(50,$width-$titleX-$pad)),$titleHeight)
-    $script:AiStatus.Bounds=New-Object Drawing.Rectangle($titleX,($pad+$titleHeight),([Math]::Max(50,$width-$titleX-$pad)),$statusHeight)
-    $rowY=$pad+$logo+$gap
-    $selectWidth=[int](255*$scale);$removeWidth=[int](150*$scale);$browseWidth=[int](155*$scale);$buttonHeight=[int](34*$scale)
-    $available=[Math]::Max(40,$width-2*$pad)
-    $selectWidth=[Math]::Min($selectWidth,$available)
-    $script:AiAppSelect.Bounds=New-Object Drawing.Rectangle($pad,$rowY,$selectWidth,$buttonHeight)
-    if(($selectWidth+$removeWidth+$browseWidth+2*$gap) -le $available) {
-      $buttonX=$pad+$selectWidth+$gap
-      $script:AiRemoveButton.Bounds=New-Object Drawing.Rectangle($buttonX,$rowY,$removeWidth,$buttonHeight)
-      $aiBrowse.Bounds=New-Object Drawing.Rectangle(($buttonX+$removeWidth+$gap),$rowY,$browseWidth,$buttonHeight)
-      $headerHeight=$rowY+$buttonHeight+$pad
-    } else {
-      $buttonY=$rowY+$buttonHeight+$gap
-      $firstWidth=[Math]::Min($removeWidth,[Math]::Max(30,[int](($available-$gap)/2)))
-      $secondWidth=[Math]::Min($browseWidth,[Math]::Max(30,($available-$firstWidth-$gap)))
-      $script:AiRemoveButton.Bounds=New-Object Drawing.Rectangle($pad,$buttonY,$firstWidth,$buttonHeight)
-      $aiBrowse.Bounds=New-Object Drawing.Rectangle(($pad+$firstWidth+$gap),$buttonY,$secondWidth,$buttonHeight)
-      $headerHeight=$buttonY+$buttonHeight+$pad
-    }
-    if($script:AiHeader.Height -ne $headerHeight){$script:AiHeader.Height=$headerHeight}
-    $script:AiFlow.Padding=New-Object System.Windows.Forms.Padding($pad)
-    $flowWidth=[Math]::Max(60,($script:AiFlow.ClientSize.Width-2*$pad-24))
-    $columns=1;if($flowWidth -ge (2*330*$scale+2*$gap)){$columns=2}
-    $cardWidth=[Math]::Max(50,[int][Math]::Floor(($flowWidth-$columns*2*$gap)/[double]$columns))
-    $cardHeight=[Math]::Max(125,[int](154*$scale))
-    foreach($card in $script:AiCards) {
-      $card.Panel.Margin=New-Object System.Windows.Forms.Padding($gap)
-      $card.Panel.Size=New-Object Drawing.Size($cardWidth,$cardHeight)
-      $inner=[Math]::Max(20,$cardWidth-2*$pad)
-      $card.Heading.Bounds=New-Object Drawing.Rectangle($pad,$pad,$inner,([int](27*$scale)))
-      $actionHeight=[Math]::Max(25,[int](32*$scale))
-      $actionY=$cardHeight-$pad-$actionHeight
-      $descriptionY=$pad+[int](30*$scale)
-      $card.Description.Bounds=New-Object Drawing.Rectangle($pad,$descriptionY,$inner,([Math]::Max(20,$actionY-$descriptionY-$gap)))
-      $card.Action.Bounds=New-Object Drawing.Rectangle($pad,$actionY,([Math]::Min($inner,[int](200*$scale))),$actionHeight)
-    }
-  } finally {$script:AiLayoutBusy=$false}
-}
-$aiTab.Add_SizeChanged({Update-WindowsAiLayout})
-$script:AiFlow.Add_SizeChanged({Update-WindowsAiLayout})
-$tabs.Add_SelectedIndexChanged({if($tabs.SelectedTab -eq $aiTab){Update-WindowsAiLayout;Update-WindowsAiInventory}})
-Update-WindowsAiLayout
 
 $footer=New-Object System.Windows.Forms.Panel
 $footer.Dock='Bottom';$footer.Height=54;$footer.BackColor=[System.Drawing.Color]::FromArgb(29,35,46)

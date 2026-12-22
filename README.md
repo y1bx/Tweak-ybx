@@ -16,7 +16,7 @@ The System page groups its controls into evenly sized rows for Windows preferenc
 
 ## Latest update
 
-This update adds a one-action Brave cleanup option for Brave Leo AI Chat and Brave News, with saved values that can be restored. The Startup page can quickly select Adobe or Logitech Download Assistant entries for review and optional disabling. A Windows AI page is available for reviewing Copilot apps and opening the relevant Windows controls for AI features. System settings now include graphics, background apps, cross-device Resume, activity history, and notifications. Maintenance links to Windows Storage settings. The execution area, local history, cleanup preview, favorites, installed-app filtering, and WinGet update scan remain available.
+This update adds the one-button Gaming and privacy setup in Tweaks, plus a one-action Brave cleanup option for Brave Leo AI Chat and Brave News with saved values that can be restored. The Startup page can quickly select Adobe or Logitech Download Assistant entries for review and optional disabling. Copilot apps remain available in Install under **MS AI**; the separate Windows AI page has been removed. System settings include graphics, background apps, cross-device Resume, activity history, and notifications. Maintenance links to Windows Storage settings. The execution area, local history, cleanup preview, favorites, installed-app filtering, and WinGet update scan remain available.
 
 ## Screenshots
 
@@ -90,12 +90,6 @@ Choose **WinGet** or **Chocolatey**, then install, upgrade, uninstall the select
 ### Overview
 
 Shows Windows edition/version, processor, graphics adapter, memory, free space on the Windows drive, detected installed-app count, and enabled current-user startup count. **Refresh dashboard** rereads the information.
-
-### Windows AI
-
-Review detected Microsoft Copilot apps, select an installed app for the normal uninstall confirmation, or browse the **MS AI** category in Install. Microsoft 365 Copilot can also provide access to Office apps. Check the app name before removing it.
-
-The feature cards open Windows settings for text and image generation, Recall snapshots, Click to Do, camera effects, and the Copilot key. Paint, Notepad, and Photos open directly so you can review their available AI features. Change these options in Windows or the relevant app. Availability varies by Windows build, hardware, region, and account.
 
 ### Tweaks
 
