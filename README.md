@@ -6,7 +6,7 @@ An English-language PowerShell desktop assistant for reviewing Windows settings,
 
 ## Latest update
 
-Tweak ybx has been updated with a more responsive layout. The app catalog adjusts to the available window width, its cards wrap into rows, and the page can still scroll vertically. The layout is recalculated when the app opens or its window changes size. App, startup, device, and NVIDIA driver inventories now load in the background; searches use the loaded list, and cleanup, app removal, restore-point creation, and related long-running tasks no longer hold the main window while they run. This release also refreshes the screenshots and clarifies what each tab does.
+Tweak ybx has been updated with a more responsive layout. The app catalog adjusts to the available window width, its cards wrap into rows, and the page can still scroll vertically. The layout is recalculated when the app opens or its window changes size. App, startup, device, and NVIDIA driver inventories now load in the background; searches use the loaded list, and cleanup, app removal, restore-point creation, and related long-running tasks no longer hold the main window while they run. When launched, the app asks Windows for administrator permission so approved system-wide actions can run. This release also refreshes the screenshots and clarifies what each tab does.
 
 ## Screenshots
 
@@ -55,7 +55,7 @@ Open PowerShell and paste this single line. This short command downloads the lat
 irm https://raw.githubusercontent.com/y1bx/Tweak-ybx/main/Launch-Tweak-ybx.ps1 | iex
 ```
 
-The command uses `iex` to start the small launcher script from this project's GitHub repository. The launcher downloads the app script into your temporary folder, checks its PowerShell syntax, and then starts it. Its execution-policy bypass applies to that PowerShell process only; it does not change the computer's permanent policy. You can review the [PowerShell source](PC-Tweak-Assistant.ps1) before running it.
+The command uses `iex` to start the small launcher script from this project's GitHub repository. The launcher downloads the app script into your temporary folder and checks its PowerShell syntax. The app then requests administrator permission through the Windows UAC prompt before it opens. Approve the prompt only if you want to run Tweak ybx with elevated rights. The Windows account must be an administrator or provide administrator credentials; canceling the prompt stops the app from opening. Administrator rights still cannot override Windows component protection or organization policies. The execution-policy bypass applies to that PowerShell process only; it does not change the computer's permanent policy. You can review the [PowerShell source](PC-Tweak-Assistant.ps1) before running it.
 
 ### Run from the downloaded ZIP
 
