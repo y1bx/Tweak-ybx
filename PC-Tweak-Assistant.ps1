@@ -1,8 +1,22 @@
-param([string]$ApplyOnStart, [switch]$RestoreOnStart, [switch]$CreatePointOnStart, [string]$ApplyMpo, [switch]$EnableUltimatePlan, [switch]$RemoveUltimatePlan)
+param([string]$ApplyOnStart, [switch]$RestoreOnStart, [switch]$CreatePointOnStart, [string]$ApplyMpo, [switch]$EnableUltimatePlan, [switch]$RemoveUltimatePlan, [switch]$AdminApproved)
 
 $ErrorActionPreference = 'Stop'
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 $isAdministrator=([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if(-not $AdminApproved) {
+  try {
+    Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+    $permissionText='Tweak ybx needs administrator permission to manage Windows-wide settings and run selected maintenance tasks.'+[Environment]::NewLine+[Environment]::NewLine+'Do you want to continue? Windows may show a separate UAC prompt if this process is not already elevated.'
+    $permissionAnswer=[System.Windows.Forms.MessageBox]::Show($permissionText,'Tweak ybx - Administrator access',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Question,[System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+    if($permissionAnswer -ne [System.Windows.Forms.DialogResult]::Yes) {
+      Write-Host 'Tweak ybx was not started because administrator access was declined.' -ForegroundColor Yellow
+      return
+    }
+  } catch {
+    Write-Host ('Tweak ybx could not show the administrator permission prompt: ' + $_.Exception.Message) -ForegroundColor Red
+    return
+  }
+}
 if(-not $isAdministrator) {
   try {
     $adminArguments=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"{0}"' -f $PSCommandPath))
@@ -12,6 +26,7 @@ if(-not $isAdministrator) {
     if($CreatePointOnStart) { $adminArguments+='-CreatePointOnStart' }
     if($EnableUltimatePlan) { $adminArguments+='-EnableUltimatePlan' }
     if($RemoveUltimatePlan) { $adminArguments+='-RemoveUltimatePlan' }
+    $adminArguments+='-AdminApproved'
     Write-Host 'Tweak ybx is requesting administrator permission. Approve the Windows UAC prompt to continue.' -ForegroundColor Cyan
     Start-Process -FilePath 'powershell.exe' -ArgumentList $adminArguments -Verb RunAs | Out-Null
   } catch {
