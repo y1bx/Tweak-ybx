@@ -6,7 +6,7 @@ An English-language PowerShell desktop assistant for reviewing Windows settings,
 
 ## Latest update
 
-Tweak ybx has been updated with a more responsive layout. The app catalog adjusts to the available window width, its cards wrap into rows, and the page can still scroll vertically. The layout is recalculated when the app opens or its window changes size. This release also refreshes the screenshots and clarifies what each tab does.
+Tweak ybx has been updated with a more responsive layout. The app catalog adjusts to the available window width, its cards wrap into rows, and the page can still scroll vertically. The layout is recalculated when the app opens or its window changes size. App, startup, device, and NVIDIA driver inventories now load in the background; searches use the loaded list, and cleanup, app removal, restore-point creation, and related long-running tasks no longer hold the main window while they run. This release also refreshes the screenshots and clarifies what each tab does.
 
 ## Screenshots
 
@@ -183,3 +183,4 @@ THIRD-PARTY-NOTICES.md   Third-party license notices
 ## License
 
 Released under the MIT License. See [LICENSE](LICENSE).
+
