@@ -55,6 +55,9 @@ The local command-path column is hidden in this screenshot for privacy.
 ### Recovery
 ![Tweak ybx Recovery](docs/images/recovery.png)
 
+### History
+![Tweak ybx History](docs/images/history.png)
+
 ## Quick start
 
 ### One-command launch
