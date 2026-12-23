@@ -1,12 +1,13 @@
-param([string]$ApplyOnStart, [switch]$RestoreOnStart, [switch]$RestoreGamingSetupOnStart, [switch]$CreatePointOnStart, [string]$ApplyMpo, [switch]$EnableUltimatePlan, [switch]$RemoveUltimatePlan, [switch]$AdminApproved)
+﻿param([string]$ApplyOnStart, [switch]$RestoreOnStart, [switch]$RestoreGamingSetupOnStart, [switch]$CreatePointOnStart, [string]$ApplyMpo, [switch]$EnableUltimatePlan, [switch]$RemoveUltimatePlan, [switch]$AdminApproved)
 
 $ErrorActionPreference = 'Stop'
 # Update these values for each published app release.
 $script:AppVersion = '1.0.0'
 $script:ReleaseHighlights = @(
-  'Version shown in the app',
-  'Quick summary for each update',
-  'Small interface improvements'
+  'Gaming and privacy setup',
+  'Brave AI and News controls with restore',
+  'Startup controls for Adobe and Logitech',
+  'Interface improvements'
 )
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 $isAdministrator=([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -385,15 +386,18 @@ function Show-Notice([string]$Message,[string]$Title='Tweak ybx',[System.Windows
 }
 function Show-ReleaseNotes {
   $dialog=New-Object System.Windows.Forms.Form
-  $dialog.Text='What''s new in Tweak ybx';$dialog.StartPosition='CenterParent';$dialog.FormBorderStyle=[System.Windows.Forms.FormBorderStyle]::FixedDialog;$dialog.MaximizeBox=$false;$dialog.MinimizeBox=$false;$dialog.ShowInTaskbar=$false;$dialog.ClientSize=New-Object System.Drawing.Size(410,220);$dialog.BackColor=[System.Drawing.Color]::FromArgb(23,28,37);$dialog.ForeColor=[System.Drawing.Color]::White
-  $versionLabel=New-Label ('Version '+$script:AppVersion) 20 16 360 30 14;$versionLabel.ForeColor=[System.Drawing.Color]::FromArgb(108,178,255);$dialog.Controls.Add($versionLabel)
-  $y=58
+  $dialog.Text='Tweak ybx updates';$dialog.StartPosition='CenterParent';$dialog.FormBorderStyle=[System.Windows.Forms.FormBorderStyle]::FixedDialog;$dialog.MaximizeBox=$false;$dialog.MinimizeBox=$false;$dialog.ShowInTaskbar=$false;$dialog.ClientSize=New-Object System.Drawing.Size(560,330);$dialog.BackColor=[System.Drawing.Color]::FromArgb(23,28,37);$dialog.ForeColor=[System.Drawing.Color]::White
+  $versionCaption=New-Label 'VERSION' 24 18 480 20 8;$versionCaption.ForeColor=[System.Drawing.Color]::FromArgb(174,184,198);$dialog.Controls.Add($versionCaption)
+  $versionLabel=New-Label ('v'+$script:AppVersion) 24 38 500 48 26;$versionLabel.Font=New-Object System.Drawing.Font('Segoe UI Semibold',26,[System.Drawing.FontStyle]::Bold);$versionLabel.ForeColor=[System.Drawing.Color]::FromArgb(108,178,255);$dialog.Controls.Add($versionLabel)
+  $heading=New-Label 'What''s new?' 24 98 500 28 14;$heading.Font=New-Object System.Drawing.Font('Segoe UI Semibold',14,[System.Drawing.FontStyle]::Bold);$heading.ForeColor=[System.Drawing.Color]::FromArgb(232,240,251);$dialog.Controls.Add($heading)
+  $divider=New-Object System.Windows.Forms.Panel;$divider.Location=New-Object System.Drawing.Point(24,132);$divider.Size=New-Object System.Drawing.Size(512,1);$divider.BackColor=[System.Drawing.Color]::FromArgb(72,88,110);$dialog.Controls.Add($divider)
+  $y=144
   foreach($highlight in $script:ReleaseHighlights) {
-    $item=New-Label ('- '+[string]$highlight) 24 $y 360 28 10
+    $item=New-Label ('- '+[string]$highlight) 30 $y 500 28 10
     $item.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
-    $dialog.Controls.Add($item);$y+=34
+    $dialog.Controls.Add($item);$y+=32
   }
-  $closeButton=New-Button 'Close' 286 174 100;$closeButton.Size=New-Object System.Drawing.Size(100,30);$closeButton.DialogResult=[System.Windows.Forms.DialogResult]::OK;$dialog.Controls.Add($closeButton);$dialog.AcceptButton=$closeButton
+  $closeButton=New-Button 'Close' 424 280 112;$closeButton.Size=New-Object System.Drawing.Size(112,32);$closeButton.DialogResult=[System.Windows.Forms.DialogResult]::OK;$dialog.Controls.Add($closeButton);$dialog.AcceptButton=$closeButton
   $owner=$null;if($script:Form -and -not $script:Form.IsDisposed){$owner=$script:Form}
   try {if($owner){[void]$dialog.ShowDialog($owner)}else{[void]$dialog.ShowDialog()}} finally {$dialog.Dispose()}
 }
