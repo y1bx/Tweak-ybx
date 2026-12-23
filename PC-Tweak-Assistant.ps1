@@ -2,7 +2,7 @@
 
 $ErrorActionPreference = 'Stop'
 # Update these values for each published app release.
-$script:AppVersion = '1.0.0'
+$script:AppVersion = '1.0.52'
 $script:ReleaseHighlights = @(
   'Gaming and privacy setup',
   'Brave AI and News controls with restore',
@@ -386,18 +386,22 @@ function Show-Notice([string]$Message,[string]$Title='Tweak ybx',[System.Windows
 }
 function Show-ReleaseNotes {
   $dialog=New-Object System.Windows.Forms.Form
-  $dialog.Text='Tweak ybx updates';$dialog.StartPosition='CenterParent';$dialog.FormBorderStyle=[System.Windows.Forms.FormBorderStyle]::FixedDialog;$dialog.MaximizeBox=$false;$dialog.MinimizeBox=$false;$dialog.ShowInTaskbar=$false;$dialog.ClientSize=New-Object System.Drawing.Size(560,330);$dialog.BackColor=[System.Drawing.Color]::FromArgb(23,28,37);$dialog.ForeColor=[System.Drawing.Color]::White
-  $versionCaption=New-Label 'VERSION' 24 18 480 20 8;$versionCaption.ForeColor=[System.Drawing.Color]::FromArgb(174,184,198);$dialog.Controls.Add($versionCaption)
-  $versionLabel=New-Label ('v'+$script:AppVersion) 24 38 500 48 26;$versionLabel.Font=New-Object System.Drawing.Font('Segoe UI Semibold',26,[System.Drawing.FontStyle]::Bold);$versionLabel.ForeColor=[System.Drawing.Color]::FromArgb(108,178,255);$dialog.Controls.Add($versionLabel)
-  $heading=New-Label 'What''s new?' 24 98 500 28 14;$heading.Font=New-Object System.Drawing.Font('Segoe UI Semibold',14,[System.Drawing.FontStyle]::Bold);$heading.ForeColor=[System.Drawing.Color]::FromArgb(232,240,251);$dialog.Controls.Add($heading)
-  $divider=New-Object System.Windows.Forms.Panel;$divider.Location=New-Object System.Drawing.Point(24,132);$divider.Size=New-Object System.Drawing.Size(512,1);$divider.BackColor=[System.Drawing.Color]::FromArgb(72,88,110);$dialog.Controls.Add($divider)
-  $y=144
+  $dialog.Text='Tweak ybx updates';$dialog.StartPosition='CenterParent';$dialog.FormBorderStyle=[System.Windows.Forms.FormBorderStyle]::None;$dialog.ShowInTaskbar=$false;$dialog.ClientSize=New-Object System.Drawing.Size(600,440);$dialog.BackColor=[System.Drawing.Color]::FromArgb(23,28,37);$dialog.ForeColor=[System.Drawing.Color]::White
+  $topBar=New-Object System.Windows.Forms.Panel;$topBar.Location=New-Object System.Drawing.Point(0,0);$topBar.Size=New-Object System.Drawing.Size(600,42);$topBar.BackColor=[System.Drawing.Color]::FromArgb(29,35,46);$dialog.Controls.Add($topBar)
+  $windowTitle=New-Label 'Tweak ybx - Updates' 18 8 480 26 10;$windowTitle.ForeColor=[System.Drawing.Color]::FromArgb(215,222,232);$topBar.Controls.Add($windowTitle)
+  $topClose=New-Object System.Windows.Forms.Button;$topClose.Text='X';$topClose.Location=New-Object System.Drawing.Point(556,0);$topClose.Size=New-Object System.Drawing.Size(44,42);$topClose.FlatStyle=[System.Windows.Forms.FlatStyle]::Flat;$topClose.FlatAppearance.BorderSize=0;$topClose.BackColor=$topBar.BackColor;$topClose.ForeColor=[System.Drawing.Color]::White;$topClose.Font=New-Object System.Drawing.Font('Segoe UI',11);$topClose.DialogResult=[System.Windows.Forms.DialogResult]::OK;$topBar.Controls.Add($topClose)
+  $versionCaption=New-Label 'CURRENT VERSION' 28 58 500 20 8;$versionCaption.ForeColor=[System.Drawing.Color]::FromArgb(174,184,198);$dialog.Controls.Add($versionCaption)
+  $versionLabel=New-Label ('v'+$script:AppVersion) 28 78 520 54 30;$versionLabel.Font=New-Object System.Drawing.Font('Segoe UI Semibold',30,[System.Drawing.FontStyle]::Bold);$versionLabel.ForeColor=[System.Drawing.Color]::FromArgb(108,178,255);$dialog.Controls.Add($versionLabel)
+  $heading=New-Label 'What''s new?' 28 146 520 28 15;$heading.Font=New-Object System.Drawing.Font('Segoe UI Semibold',15,[System.Drawing.FontStyle]::Bold);$heading.ForeColor=[System.Drawing.Color]::FromArgb(232,240,251);$dialog.Controls.Add($heading)
+  $divider=New-Object System.Windows.Forms.Panel;$divider.Location=New-Object System.Drawing.Point(28,182);$divider.Size=New-Object System.Drawing.Size(544,1);$divider.BackColor=[System.Drawing.Color]::FromArgb(72,88,110);$dialog.Controls.Add($divider)
+  $y=198
   foreach($highlight in $script:ReleaseHighlights) {
-    $item=New-Label ('- '+[string]$highlight) 30 $y 500 28 10
-    $item.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
-    $dialog.Controls.Add($item);$y+=32
+    $row=New-Object System.Windows.Forms.Panel;$row.Location=New-Object System.Drawing.Point(28,$y);$row.Size=New-Object System.Drawing.Size(544,38);$row.BackColor=[System.Drawing.Color]::FromArgb(35,43,56);$dialog.Controls.Add($row)
+    $accent=New-Object System.Windows.Forms.Panel;$accent.Location=New-Object System.Drawing.Point(0,0);$accent.Size=New-Object System.Drawing.Size(3,38);$accent.BackColor=[System.Drawing.Color]::FromArgb(68,151,235);$row.Controls.Add($accent)
+    $item=New-Label ([string]$highlight) 16 5 516 28 10;$item.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242);$row.Controls.Add($item)
+    $y+=46
   }
-  $closeButton=New-Button 'Close' 424 280 112;$closeButton.Size=New-Object System.Drawing.Size(112,32);$closeButton.DialogResult=[System.Windows.Forms.DialogResult]::OK;$dialog.Controls.Add($closeButton);$dialog.AcceptButton=$closeButton
+  $closeButton=New-Button 'Close' 460 390 112;$closeButton.Size=New-Object System.Drawing.Size(112,32);$closeButton.DialogResult=[System.Windows.Forms.DialogResult]::OK;$dialog.Controls.Add($closeButton);$dialog.AcceptButton=$closeButton;$dialog.CancelButton=$closeButton
   $owner=$null;if($script:Form -and -not $script:Form.IsDisposed){$owner=$script:Form}
   try {if($owner){[void]$dialog.ShowDialog($owner)}else{[void]$dialog.ShowDialog()}} finally {$dialog.Dispose()}
 }
