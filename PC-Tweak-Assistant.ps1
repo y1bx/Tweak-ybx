@@ -396,9 +396,8 @@ function Show-ReleaseNotes {
   $divider=New-Object System.Windows.Forms.Panel;$divider.Location=New-Object System.Drawing.Point(28,182);$divider.Size=New-Object System.Drawing.Size(544,1);$divider.BackColor=[System.Drawing.Color]::FromArgb(72,88,110);$dialog.Controls.Add($divider)
   $y=198
   foreach($highlight in $script:ReleaseHighlights) {
-    $row=New-Object System.Windows.Forms.Panel;$row.Location=New-Object System.Drawing.Point(28,$y);$row.Size=New-Object System.Drawing.Size(544,38);$row.BackColor=[System.Drawing.Color]::FromArgb(35,43,56);$dialog.Controls.Add($row)
-    $accent=New-Object System.Windows.Forms.Panel;$accent.Location=New-Object System.Drawing.Point(0,0);$accent.Size=New-Object System.Drawing.Size(3,38);$accent.BackColor=[System.Drawing.Color]::FromArgb(68,151,235);$row.Controls.Add($accent)
-    $item=New-Label ([string]$highlight) 16 5 516 28 10;$item.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242);$row.Controls.Add($item)
+    $accent=New-Object System.Windows.Forms.Panel;$accent.Location=New-Object System.Drawing.Point(28,($y+6));$accent.Size=New-Object System.Drawing.Size(3,20);$accent.BackColor=[System.Drawing.Color]::FromArgb(68,151,235);$dialog.Controls.Add($accent)
+    $item=New-Label ([string]$highlight) 42 $y 510 32 10;$item.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242);$dialog.Controls.Add($item)
     $y+=46
   }
   $closeButton=New-Button 'Close' 460 390 112;$closeButton.Size=New-Object System.Drawing.Size(112,32);$closeButton.DialogResult=[System.Windows.Forms.DialogResult]::OK;$dialog.Controls.Add($closeButton);$dialog.AcceptButton=$closeButton;$dialog.CancelButton=$closeButton
