@@ -1143,7 +1143,7 @@ function Test-CatalogSearchMatch([string]$Value,[string]$Query) {
   return ($Value -like $pattern)
 }
 function Load-VisibleCatalogIcons {
-  if(-not $script:CatalogGrid -or -not $script:Form.Visible -or $tabs.SelectedTab -ne $installTab -or -not $script:CatalogViewport){return}
+  if(-not $script:CatalogGrid -or -not $script:Form.Visible -or $script:SelectedTab -ne $script:InstallPage -or -not $script:CatalogViewport){return}
   if($script:CatalogLayoutBusy -or $script:UiZoomBusy){return}
   $x=0;$y=0
   if($script:CatalogHScroll){$x=$script:CatalogHScroll.Value}
@@ -1532,50 +1532,84 @@ $header.Controls.Add($subtitle)
 $script:PrivilegeBadge=New-Label $(if($isAdministrator){'Running as Administrator'}else{'Limited privileges'}) 107 84 250 22 9
 if($isAdministrator){$script:PrivilegeBadge.ForeColor=[System.Drawing.Color]::FromArgb(117,207,153)}else{$script:PrivilegeBadge.ForeColor=[System.Drawing.Color]::FromArgb(255,190,105)}
 $header.Controls.Add($script:PrivilegeBadge)
-$tabs=New-Object System.Windows.Forms.TabControl
+$tabs=New-Object System.Windows.Forms.Panel
 $tabs.Location=New-Object System.Drawing.Point(18,130);$tabs.Size=New-Object System.Drawing.Size(1128,602);$tabs.Anchor='Top,Bottom,Left,Right'
-$tabs.Font=New-Object System.Drawing.Font('Segoe UI',9)
-$tabs.Multiline=$true
-$tabs.Alignment=[System.Windows.Forms.TabAlignment]::Top;$tabs.Appearance=[System.Windows.Forms.TabAppearance]::FlatButtons
-$tabs.DrawMode=[System.Windows.Forms.TabDrawMode]::OwnerDrawFixed;$tabs.SizeMode=[System.Windows.Forms.TabSizeMode]::Fixed;$tabs.ItemSize=New-Object System.Drawing.Size(120,34)
+$tabs.BackColor=[System.Drawing.Color]::FromArgb(22,26,34)
+$script:TabPages=New-Object System.Collections.ArrayList
+$script:TabButtons=New-Object System.Collections.ArrayList
+$script:SelectedTab=$null
+$script:TabHeaderPanel=New-Object System.Windows.Forms.Panel
+$script:TabHeaderPanel.Location=New-Object System.Drawing.Point(0,0);$script:TabHeaderPanel.BackColor=[System.Drawing.Color]::FromArgb(22,26,34)
+$script:TabContentPanel=New-Object System.Windows.Forms.Panel
+$script:TabContentPanel.BackColor=[System.Drawing.Color]::FromArgb(22,26,34)
+[void]$tabs.Controls.Add($script:TabContentPanel);[void]$tabs.Controls.Add($script:TabHeaderPanel)
 $script:TabFont=New-Object System.Drawing.Font('Segoe UI',8.5)
 $script:TabSelectedFont=New-Object System.Drawing.Font('Segoe UI Semibold',8.5,[System.Drawing.FontStyle]::Bold)
 $script:BaseTabFont=$script:TabFont;$script:BaseTabSelectedFont=$script:TabSelectedFont
-$tabs.Add_DrawItem({
-  param($sender,$eventArgs)
-  $page=$sender.TabPages[$eventArgs.Index];$rect=$eventArgs.Bounds
-  $selected=($sender.SelectedIndex -eq $eventArgs.Index)
-  $color=[Drawing.Color]::FromArgb(45,57,74);if($selected){$color=[Drawing.Color]::FromArgb(37,99,170)}
-  $brush=New-Object Drawing.SolidBrush($color);$eventArgs.Graphics.FillRectangle($brush,$rect);$brush.Dispose()
-  $font=$script:TabFont;if($selected){$font=$script:TabSelectedFont}
-  $iconSize=[Math]::Max(16,[int]($rect.Height*0.64))
-  $glyph=Get-UiGlyphImage ([string]$page.Text) $iconSize
-  $eventArgs.Graphics.DrawImageUnscaled($glyph,($rect.X+5),($rect.Y+[int](($rect.Height-$iconSize)/2)))
-  $textRect=New-Object System.Drawing.Rectangle(($rect.X+$iconSize+11),$rect.Y,[Math]::Max(10,($rect.Width-$iconSize-15)),$rect.Height)
-  $flags=[System.Windows.Forms.TextFormatFlags]::Left -bor [System.Windows.Forms.TextFormatFlags]::VerticalCenter -bor [System.Windows.Forms.TextFormatFlags]::SingleLine -bor [System.Windows.Forms.TextFormatFlags]::EndEllipsis
-  [System.Windows.Forms.TextRenderer]::DrawText($eventArgs.Graphics,[string]$page.Text,$font,$textRect,[Drawing.Color]::FromArgb(240,244,250),$flags)
-})
 function Set-TabHeaderLayout {
-  if(-not $tabs -or $tabs.ClientSize.Width -lt 100){return}
+  if(-not $tabs -or $tabs.ClientSize.Width -lt 100 -or -not $script:TabHeaderPanel){return}
   $scale=1.0;if($script:AppZoom){$scale=$script:AppZoom/100.0}
-  $count=[Math]::Max(1,$tabs.TabPages.Count)
-  $usable=[Math]::Max(100,$tabs.ClientSize.Width-16)
+  $count=[Math]::Max(1,$script:TabPages.Count)
+  $usable=[Math]::Max(100,$tabs.ClientSize.Width)
   $minimum=[int][Math]::Round(112*$scale)
   $maximumPerRow=[Math]::Max(1,[int][Math]::Floor($usable/[double]$minimum))
   $rowCount=[Math]::Max(1,[int][Math]::Ceiling($count/[double]$maximumPerRow))
   $perRow=[Math]::Max(1,[int][Math]::Ceiling($count/[double]$rowCount))
   $width=[Math]::Max(50,[int][Math]::Floor($usable/[double]$perRow))
   $height=[Math]::Max(27,[int][Math]::Round(34*$scale))
-  if($tabs.ItemSize.Width -ne $width -or $tabs.ItemSize.Height -ne $height) {
-    $tabs.ItemSize=New-Object System.Drawing.Size($width,$height)
+  $headerHeight=$rowCount*$height
+  $script:TabHeaderPanel.Location=New-Object System.Drawing.Point(0,0)
+  $script:TabHeaderPanel.Size=New-Object System.Drawing.Size($usable,$headerHeight)
+  $script:TabContentPanel.Location=New-Object System.Drawing.Point(0,$headerHeight)
+  $script:TabContentPanel.Size=New-Object System.Drawing.Size($usable,[Math]::Max(0,($tabs.ClientSize.Height-$headerHeight)))
+  for($i=0;$i -lt $script:TabButtons.Count;$i++) {
+    $row=[int][Math]::Floor($i/[double]$perRow);$column=$i%$perRow
+    $left=$column*$width;$buttonWidth=$width
+    if($column -eq ($perRow-1)){$buttonWidth=[Math]::Max(50,($usable-$left))}
+    $button=$script:TabButtons[$i]
+    $button.Location=New-Object System.Drawing.Point($left,($row*$height))
+    $button.Size=New-Object System.Drawing.Size($buttonWidth,($height-3))
+    if($button.Tag -eq $script:SelectedTab){$button.Font=$script:TabSelectedFont;$button.BackColor=[System.Drawing.Color]::FromArgb(37,99,170)}
+    else{$button.Font=$script:TabFont;$button.BackColor=[System.Drawing.Color]::FromArgb(45,57,74)}
+    $button.Image=Get-UiGlyphImage ([string]$button.Tag.Text) ([Math]::Max(14,[int][Math]::Round(18*$scale)))
+  }
+  foreach($page in $script:TabPages) {
+    $page.Location=New-Object System.Drawing.Point(0,0)
+    $page.Size=New-Object System.Drawing.Size($usable,[Math]::Max(0,($tabs.ClientSize.Height-$headerHeight)))
   }
 }
 $tabs.Add_SizeChanged({Set-TabHeaderLayout})
 $script:Form.Controls.Add($tabs)
+function Select-Tab($Page) {
+  if(-not $Page){return}
+  $script:SelectedTab=$Page
+  foreach($candidate in $script:TabPages){$candidate.Visible=($candidate -eq $Page)}
+  for($i=0;$i -lt $script:TabButtons.Count;$i++) {
+    $button=$script:TabButtons[$i];$selected=($button.Tag -eq $Page)
+    if($selected){$button.BackColor=[System.Drawing.Color]::FromArgb(37,99,170);$button.Font=$script:TabSelectedFont}
+    else{$button.BackColor=[System.Drawing.Color]::FromArgb(45,57,74);$button.Font=$script:TabFont}
+  }
+  $Page.BringToFront()
+  if($Page -eq $script:InstallPage){Update-InstallPageLayout;Load-VisibleCatalogIcons}
+  if($Page -eq $script:SystemPage){Update-SystemPageLayout}
+}
 function New-Tab([string]$Name) {
-  $page=New-Object System.Windows.Forms.TabPage
-  $page.Text=$Name;$page.BackColor=[System.Drawing.Color]::FromArgb(22,26,34);$page.UseVisualStyleBackColor=$false;$page.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242);$page.BorderStyle=[System.Windows.Forms.BorderStyle]::None
-  [void]$tabs.TabPages.Add($page)
+  $page=New-Object System.Windows.Forms.Panel
+  $page.Text=$Name;$page.BackColor=[System.Drawing.Color]::FromArgb(22,26,34);$page.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242);$page.BorderStyle=[System.Windows.Forms.BorderStyle]::None;$page.Visible=$false
+  [void]$script:TabPages.Add($page);[void]$script:TabContentPanel.Controls.Add($page)
+  $button=New-Object System.Windows.Forms.Button
+  $button.Text=$Name;$button.Tag=$page;$button.FlatStyle=[System.Windows.Forms.FlatStyle]::Flat;$button.FlatAppearance.BorderSize=1;$button.FlatAppearance.BorderColor=[System.Drawing.Color]::FromArgb(22,26,34)
+  $button.FlatAppearance.MouseOverBackColor=[System.Drawing.Color]::FromArgb(55,70,90);$button.FlatAppearance.MouseDownBackColor=[System.Drawing.Color]::FromArgb(46,119,196)
+  $button.BackColor=[System.Drawing.Color]::FromArgb(45,57,74);$button.ForeColor=[System.Drawing.Color]::FromArgb(240,244,250);$button.UseVisualStyleBackColor=$false
+  $button.Font=$script:TabFont;$button.TextAlign=[System.Drawing.ContentAlignment]::MiddleLeft;$button.ImageAlign=[System.Drawing.ContentAlignment]::MiddleLeft
+  $button.TextImageRelation=[System.Windows.Forms.TextImageRelation]::ImageBeforeText;$button.Padding=New-Object System.Windows.Forms.Padding(7,0,3,0)
+  $button.Image=Get-UiGlyphImage $Name 18
+  $button.Add_Click({param($sender,$eventArgs) Select-Tab $sender.Tag})
+  [void]$script:TabButtons.Add($button);[void]$script:TabHeaderPanel.Controls.Add($button)
+  if($Name -eq 'Install'){$script:InstallPage=$page}
+  if($Name -eq 'System'){$script:SystemPage=$page}
+  Set-TabHeaderLayout
+  if(-not $script:SelectedTab){Select-Tab $page}
   return $page
 }
 function Save-AppZoomMetrics($Parent) {
@@ -1590,7 +1624,7 @@ function Set-AppZoom([int]$Delta) {
   $newZoom=[Math]::Max(70,[Math]::Min(130,$script:AppZoom+$Delta))
   if($newZoom -eq $script:AppZoom -or $script:UiZoomBusy){return}
   $factor=$newZoom/100.0;$script:AppZoom=$newZoom;$script:UiZoomBusy=$true
-  foreach($page in $tabs.TabPages){$page.SuspendLayout()}
+  foreach($page in $script:TabPages){$page.SuspendLayout()}
   $tabs.SuspendLayout()
   try {
     foreach($metric in $script:AppZoomMetrics) {
@@ -1612,7 +1646,7 @@ function Set-AppZoom([int]$Delta) {
     if($script:BaseTabFont){$script:TabFont=New-Object System.Drawing.Font($script:BaseTabFont.FontFamily,[single]($script:BaseTabFont.Size*$factor),$script:BaseTabFont.Style,$script:BaseTabFont.Unit)}
     if($script:BaseTabSelectedFont){$script:TabSelectedFont=New-Object System.Drawing.Font($script:BaseTabSelectedFont.FontFamily,[single]($script:BaseTabSelectedFont.Size*$factor),$script:BaseTabSelectedFont.Style,$script:BaseTabSelectedFont.Unit)}
   } finally {
-    foreach($page in $tabs.TabPages){$page.ResumeLayout($false)}
+    foreach($page in $script:TabPages){$page.ResumeLayout($false)}
     $tabs.ResumeLayout($true)
     $script:UiZoomBusy=$false
   }
@@ -1964,7 +1998,6 @@ $updateSelectedButton.Add_Click({Start-CatalogPackageJob 'Upgrade' @($script:Cat
 $uninstallSelectedButton.Add_Click({Start-CatalogPackageJob 'Uninstall' @($script:CatalogSelected.Values) $script:CatalogManager})
 $upgradeAllButton.Add_Click({Start-CatalogPackageJob 'UpgradeAll' @() $script:CatalogManager})
 Render-AppCatalog
-$tabs.Add_SelectedIndexChanged({if($tabs.SelectedTab -eq $installTab){Update-InstallPageLayout;Load-VisibleCatalogIcons}})
 $tweaksTab=New-Tab 'Tweaks'
 $tweaksTab.AutoScroll=$true
 $tweaksTab.Controls.Add((New-Label 'Preset level' 22 20 150 26 11))
@@ -2361,7 +2394,6 @@ function Update-SystemPageLayout {
   } finally {$script:SystemLayoutBusy=$false}
 }
 $systemTab.Add_SizeChanged({Update-SystemPageLayout})
-$tabs.Add_SelectedIndexChanged({if($tabs.SelectedTab -eq $systemTab){Update-SystemPageLayout}})
 Update-SystemPageLayout
 $startupButton.Add_Click({Open-SettingsAfterConfirm 'Open Startup apps' 'Opens the Windows page where you can review which apps start with Windows. No startup item is changed here.' 'ms-settings:startupapps' 'Opened Startup apps settings.'})
 $updateButton.Add_Click({Open-SettingsAfterConfirm 'Open Windows Update' 'Opens the Windows Update page. No update is installed by opening this page.' 'ms-settings:windowsupdate' 'Opened Windows Update settings.'})
@@ -2488,7 +2520,7 @@ Update-OverviewLayout
 Update-SystemPageLayout
 Update-InstallPageLayout
 $script:AppZoomMetrics=New-Object System.Collections.ArrayList
-foreach($page in $tabs.TabPages){$page.AutoScroll=$true;if($page -eq $installTab){$page.AutoScrollPosition=New-Object System.Drawing.Point(0,0);$page.HorizontalScroll.Enabled=$false};Save-AppZoomMetrics $page}
+foreach($page in $script:TabPages){$page.AutoScroll=$true;if($page -eq $installTab){$page.AutoScrollPosition=New-Object System.Drawing.Point(0,0);$page.HorizontalScroll.Enabled=$false};Save-AppZoomMetrics $page}
 
 if($ApplyOnStart) { Apply-Tweaks @($ApplyOnStart -split ','); exit }
 if($ApplyMpo) { Apply-MpoSetting $ApplyMpo; exit }
