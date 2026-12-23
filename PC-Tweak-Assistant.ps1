@@ -1536,6 +1536,7 @@ $tabs=New-Object System.Windows.Forms.TabControl
 $tabs.Location=New-Object System.Drawing.Point(18,130);$tabs.Size=New-Object System.Drawing.Size(1128,602);$tabs.Anchor='Top,Bottom,Left,Right'
 $tabs.Font=New-Object System.Drawing.Font('Segoe UI',9)
 $tabs.Multiline=$true
+$tabs.Alignment=[System.Windows.Forms.TabAlignment]::Top;$tabs.Appearance=[System.Windows.Forms.TabAppearance]::FlatButtons
 $tabs.DrawMode=[System.Windows.Forms.TabDrawMode]::OwnerDrawFixed;$tabs.SizeMode=[System.Windows.Forms.TabSizeMode]::Fixed;$tabs.ItemSize=New-Object System.Drawing.Size(120,34)
 $script:TabFont=New-Object System.Drawing.Font('Segoe UI',8.5)
 $script:TabSelectedFont=New-Object System.Drawing.Font('Segoe UI Semibold',8.5,[System.Drawing.FontStyle]::Bold)
@@ -1573,7 +1574,7 @@ $tabs.Add_SizeChanged({Set-TabHeaderLayout})
 $script:Form.Controls.Add($tabs)
 function New-Tab([string]$Name) {
   $page=New-Object System.Windows.Forms.TabPage
-  $page.Text=$Name;$page.BackColor=[System.Drawing.Color]::FromArgb(22,26,34);$page.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
+  $page.Text=$Name;$page.BackColor=[System.Drawing.Color]::FromArgb(22,26,34);$page.UseVisualStyleBackColor=$false;$page.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242);$page.BorderStyle=[System.Windows.Forms.BorderStyle]::None
   [void]$tabs.TabPages.Add($page)
   return $page
 }
