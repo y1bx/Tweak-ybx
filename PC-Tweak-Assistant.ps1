@@ -389,7 +389,7 @@ function Show-ReleaseNotes {
   $versionLabel=New-Label ('Version '+$script:AppVersion) 20 16 360 30 14;$versionLabel.ForeColor=[System.Drawing.Color]::FromArgb(108,178,255);$dialog.Controls.Add($versionLabel)
   $y=58
   foreach($highlight in $script:ReleaseHighlights) {
-    $item=New-Label ('• '+[string]$highlight) 24 $y 360 28 10
+    $item=New-Label ('- '+[string]$highlight) 24 $y 360 28 10
     $item.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
     $dialog.Controls.Add($item);$y+=34
   }
