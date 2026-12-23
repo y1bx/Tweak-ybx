@@ -116,7 +116,7 @@ The **Brave cleanup** action is one button for both changes: it disables the Bra
 
 `MPO display mode` separately restores Windows defaults or applies the compatibility or full-disable workaround. Display behavior can change; restart may be needed. `Ultimate Performance` separately creates a power profile and records its ID so the app can remove only the profile it created. It is intended for plugged-in desktop PCs and can increase power use, heat, and fan noise. These special actions also request confirmation and save a backup.
 
-The interface uses a dark navy palette with blue active tabs and rounded buttons. It is an original layout inspired by common Windows utility patterns.
+The interface uses a dark navy palette with blue active tabs and rounded buttons. The header shows the current app version and a **What's new** button with a short release summary. The version and summary are maintained in `PC-Tweak-Assistant.ps1` for each published app update. It is an original layout inspired by common Windows utility patterns.
 
 This tool does not automatically decrypt drives or disable BitLocker. Decryption can expose personal data and remove protection; manage it only through Windows after confirming that is what you intend.
 

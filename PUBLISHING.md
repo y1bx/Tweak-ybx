@@ -27,3 +27,5 @@ Git may ask you to authenticate through its credential manager or browser. Never
 
 After pushing, open **Releases → Draft a new release**, choose a tag such as `v1.0.0`, attach the ZIP package from this project's parent `outputs` folder, and publish the release. A release makes the downloadable ZIP easy to find; the repository's **Code → Download ZIP** also works.
 
+Before publishing each app update, increment `$script:AppVersion` and replace `$script:ReleaseHighlights` near the top of `PC-Tweak-Assistant.ps1` with a few short, user-facing changes. Use the same version for the GitHub release tag.
+

@@ -1,6 +1,13 @@
 param([string]$ApplyOnStart, [switch]$RestoreOnStart, [switch]$RestoreGamingSetupOnStart, [switch]$CreatePointOnStart, [string]$ApplyMpo, [switch]$EnableUltimatePlan, [switch]$RemoveUltimatePlan, [switch]$AdminApproved)
 
 $ErrorActionPreference = 'Stop'
+# Update these values for each published app release.
+$script:AppVersion = '1.0.0'
+$script:ReleaseHighlights = @(
+  'Version shown in the app',
+  'Quick summary for each update',
+  'Small interface improvements'
+)
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 $isAdministrator=([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if(-not $AdminApproved) {
@@ -375,6 +382,20 @@ function New-Button([string]$Text,[int]$X,[int]$Y,[int]$Width=190) {
 
 function Show-Notice([string]$Message,[string]$Title='Tweak ybx',[System.Windows.Forms.MessageBoxIcon]$Icon='Information') {
   [void][System.Windows.Forms.MessageBox]::Show($Message,$Title,[System.Windows.Forms.MessageBoxButtons]::OK,$Icon)
+}
+function Show-ReleaseNotes {
+  $dialog=New-Object System.Windows.Forms.Form
+  $dialog.Text='What''s new in Tweak ybx';$dialog.StartPosition='CenterParent';$dialog.FormBorderStyle=[System.Windows.Forms.FormBorderStyle]::FixedDialog;$dialog.MaximizeBox=$false;$dialog.MinimizeBox=$false;$dialog.ShowInTaskbar=$false;$dialog.ClientSize=New-Object System.Drawing.Size(410,220);$dialog.BackColor=[System.Drawing.Color]::FromArgb(23,28,37);$dialog.ForeColor=[System.Drawing.Color]::White
+  $versionLabel=New-Label ('Version '+$script:AppVersion) 20 16 360 30 14;$versionLabel.ForeColor=[System.Drawing.Color]::FromArgb(108,178,255);$dialog.Controls.Add($versionLabel)
+  $y=58
+  foreach($highlight in $script:ReleaseHighlights) {
+    $item=New-Label ('• '+[string]$highlight) 24 $y 360 28 10
+    $item.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
+    $dialog.Controls.Add($item);$y+=34
+  }
+  $closeButton=New-Button 'Close' 286 174 100;$closeButton.Size=New-Object System.Drawing.Size(100,30);$closeButton.DialogResult=[System.Windows.Forms.DialogResult]::OK;$dialog.Controls.Add($closeButton);$dialog.AcceptButton=$closeButton
+  $owner=$null;if($script:Form -and -not $script:Form.IsDisposed){$owner=$script:Form}
+  try {if($owner){[void]$dialog.ShowDialog($owner)}else{[void]$dialog.ShowDialog()}} finally {$dialog.Dispose()}
 }
 function Open-SettingsAfterConfirm([string]$Title,[string]$Description,[string]$Uri,[string]$Status) {
   if(-not (Confirm-Action $Title $Description)) { Set-Status 'Canceled. No settings page was opened.'; return }
@@ -1596,15 +1617,20 @@ function Set-AppZoom([int]$Delta) {
 $script:UIZoomOut=New-Button '-' 0 0 32;$script:UIZoomOut.Size=New-Object System.Drawing.Size(32,28);$script:UIZoomOut.Anchor='Top,Right'
 $script:UIZoomLabel=New-Label '100%' 0 0 44 28 9;$script:UIZoomLabel.TextAlign=[System.Drawing.ContentAlignment]::MiddleCenter;$script:UIZoomLabel.Anchor='Top,Right'
 $script:UIZoomIn=New-Button '+' 0 0 32;$script:UIZoomIn.Size=New-Object System.Drawing.Size(32,28);$script:UIZoomIn.Anchor='Top,Right'
-$header.Controls.AddRange([System.Windows.Forms.Control[]]@($script:UIZoomOut,$script:UIZoomLabel,$script:UIZoomIn))
+$script:AppVersionLabel=New-Label ('v'+$script:AppVersion) 0 0 56 28 8;$script:AppVersionLabel.ForeColor=[System.Drawing.Color]::FromArgb(174,184,198);$script:AppVersionLabel.TextAlign=[System.Drawing.ContentAlignment]::MiddleCenter;$script:AppVersionLabel.Anchor='Top,Right'
+$script:ReleaseNotesButton=New-Button 'What''s new' 0 0 92;$script:ReleaseNotesButton.Size=New-Object System.Drawing.Size(92,28);$script:ReleaseNotesButton.Anchor='Top,Right'
+$header.Controls.AddRange([System.Windows.Forms.Control[]]@($script:AppVersionLabel,$script:ReleaseNotesButton,$script:UIZoomOut,$script:UIZoomLabel,$script:UIZoomIn))
 function Set-AppZoomControlLayout {
   $x=$header.ClientSize.Width-118
+  $script:AppVersionLabel.Location=New-Object System.Drawing.Point([Math]::Max(12,($header.ClientSize.Width-282)),18)
+  $script:ReleaseNotesButton.Location=New-Object System.Drawing.Point([Math]::Max(72,($header.ClientSize.Width-216)),18)
   $script:UIZoomOut.Location=New-Object System.Drawing.Point($x,18);$script:UIZoomLabel.Location=New-Object System.Drawing.Point(($x+36),18);$script:UIZoomIn.Location=New-Object System.Drawing.Point(($x+84),18)
 }
 $header.Add_SizeChanged({Set-AppZoomControlLayout})
 Set-AppZoomControlLayout
 $script:UIZoomOut.Add_Click({Set-AppZoom -10})
 $script:UIZoomIn.Add_Click({Set-AppZoom 10})
+$script:ReleaseNotesButton.Add_Click({Show-ReleaseNotes})
 $overviewTab=New-Tab 'Overview'
 $script:DashboardHeading=New-Label 'Your Windows dashboard' 24 20 800 34 16
 $script:DashboardHeading.ForeColor=[System.Drawing.Color]::FromArgb(232,240,251)
