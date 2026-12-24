@@ -2,12 +2,15 @@
 
 $ErrorActionPreference = 'Stop'
 # Update these values for each published app release.
-$script:AppVersion = '1.0.52'
+$script:AppVersion = '1.0.53'
 $script:ReleaseHighlights = @(
+  'Performance Lab with measured session comparisons',
+  'Local bottleneck, background, and overlay checks',
+  'Timed safety fuse for testing selected tweaks',
+  'Private benchmark export and comparison',
   'Gaming and privacy setup',
   'Brave AI and News controls with restore',
-  'Startup controls for Adobe and Logitech',
-  'Interface improvements'
+  'Startup controls for Adobe and Logitech'
 )
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 $isAdministrator=([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -48,6 +51,8 @@ $script:BackupFile = Join-Path $script:StateDir 'settings-backup.json'
 $script:StartupBackupFile = Join-Path $script:StateDir 'disabled-startup.json'
 $script:FavoriteAppsFile = Join-Path $script:StateDir 'favorite-apps.json'
 $script:ChangeHistoryFile = Join-Path $script:StateDir 'change-history.json'
+$script:PerformanceHistoryFile = Join-Path $script:StateDir 'performance-sessions.json'
+$script:SafetyFuseFile = Join-Path $script:StateDir 'pending-tweak-trial.json'
 $script:Items = @(
   @{Key='Transparency'; Name='Disable transparency'; Description='Turns off transparent surfaces in Windows. Small visual change with little impact.'},
   @{Key='Animations'; Name='Disable window animations'; Description='Turns off window minimize and maximize animation. The interface feels more immediate.'},
@@ -234,6 +239,11 @@ function Get-UiGlyphImage([string]$Name,[int]$Size=32) {
       'Overview' {
         Draw-UiOutline $graphics $pen 5 5 6 6 1.4;Draw-UiOutline $graphics $pen 13 5 6 6 1.4
         Draw-UiOutline $graphics $pen 5 13 6 6 1.4;Draw-UiOutline $graphics $pen 13 13 6 6 1.4
+      }
+      'Performance Lab' {
+        Draw-UiOutline $graphics $pen 4 5 16 14 2
+        Draw-UiSegment $graphics $pen 7 15 10 11;Draw-UiSegment $graphics $pen 10 11 12 13
+        Draw-UiSegment $graphics $pen 12 13 17 8;Draw-UiSegment $graphics $pen 9 19 15 19
       }
       'Install' {
         Draw-UiSegment $graphics $pen 12 5 12 14;Draw-UiSegment $graphics $pen 8 11 12 15
@@ -499,8 +509,8 @@ function Get-CurrentPowerScheme {
   if(($out -join ' ') -match '([0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})') { return $Matches[1] }
   return $null
 }
-function Get-RegistrySnapshot([string[]]$Keys) {
-  $includePowerScheme=$false
+function Get-RegistrySnapshot([string[]]$Keys,[switch]$IncludePowerScheme) {
+  $includePowerScheme=[bool]$IncludePowerScheme
   if(-not $Keys -or $Keys.Count -eq 0) { $Keys=@($script:RegistryTweaks.Keys);$includePowerScheme=$true }
   $paths=@();$seen=@{}
   foreach($keyName in $Keys) {
@@ -525,6 +535,73 @@ function Get-RegistrySnapshot([string[]]$Keys) {
   }
   $powerScheme=$null;if($includePowerScheme) { $powerScheme=Get-CurrentPowerScheme }
   return @{Registry=$items;PowerScheme=$powerScheme;SavedAt=(Get-Date).ToString('o')}
+}
+function Restore-RegistrySnapshot($Snapshot) {
+  if(-not $Snapshot -or (@($Snapshot.Registry).Count -eq 0 -and -not $Snapshot.PowerScheme)) { throw 'The saved trial snapshot is empty or invalid.' }
+  foreach($entry in @($Snapshot.Registry)) {
+    if(-not $entry.Path -or -not $entry.Name) { throw 'The saved trial snapshot contains an invalid registry entry.' }
+    if($entry.Exists) {
+      New-Item -Path ([string]$entry.Path) -Force | Out-Null
+      $kind=[Microsoft.Win32.RegistryValueKind]([string]$entry.Kind)
+      Set-ItemProperty -LiteralPath ([string]$entry.Path) -Name ([string]$entry.Name) -Value $entry.Value -Type $kind -ErrorAction Stop
+    } elseif(Test-Path -LiteralPath ([string]$entry.Path)) {
+      Remove-ItemProperty -LiteralPath ([string]$entry.Path) -Name ([string]$entry.Name) -ErrorAction SilentlyContinue
+    }
+  }
+  if($Snapshot.PowerScheme) {
+    & powercfg.exe /setactive ([string]$Snapshot.PowerScheme) | Out-Null
+    if($LASTEXITCODE -ne 0) { throw 'Windows could not restore the previous power plan.' }
+  }
+}
+function Stop-SafetyFuse([string]$Action) {
+  if(-not $script:SafetyFuseSnapshot) { return }
+  if($script:SafetyFuseTimer) { $script:SafetyFuseTimer.Stop() }
+  $snapshot=$script:SafetyFuseSnapshot;$completed=$false
+  try {
+    if($Action -eq 'Undo') {
+      Restore-RegistrySnapshot $snapshot
+      Set-Status 'Trial tweaks were restored to their exact previous values.'
+      Add-ChangeHistory 'Tweak safety fuse: undo trial' 'Completed' $true 'Restored the registry and power-plan values captured immediately before the trial.'
+      if($script:SafetyFuseStateLabel) { $script:SafetyFuseStateLabel.Text='Trial reverted. The values from before the trial were restored.' }
+      if($script:SafetyFuseCountdownLabel) { $script:SafetyFuseCountdownLabel.Text='Trial reverted' }
+    } else {
+      Set-Status 'Trial tweaks kept. The normal saved-settings backup remains available in Recovery.'
+      Add-ChangeHistory 'Tweak safety fuse: keep trial' 'Completed' $false 'Kept the selected tweak values after the review period.'
+      if($script:SafetyFuseStateLabel) { $script:SafetyFuseStateLabel.Text='Trial kept. Use Recovery > Restore saved settings if you want to revert it later.' }
+      if($script:SafetyFuseCountdownLabel) { $script:SafetyFuseCountdownLabel.Text='Trial kept' }
+    }
+    if(Test-Path -LiteralPath $script:SafetyFuseFile) { Remove-Item -LiteralPath $script:SafetyFuseFile -Force -ErrorAction Stop }
+    $completed=$true
+  } catch {
+    Set-Status ('Safety fuse could not complete: '+$_.Exception.Message)
+    if($script:SafetyFuseStateLabel) { $script:SafetyFuseStateLabel.Text=('Rollback needs attention: '+$_.Exception.Message) }
+    Add-ChangeHistory 'Tweak safety fuse' 'Failed' $false $_.Exception.Message
+    if(-not $script:FormClosingNow) { Show-Notice ('The safety fuse could not restore every value. Use Recovery > Restore saved settings and review the error. '+$_.Exception.Message) 'Safety fuse error' 'Error' }
+  } finally {
+    if($script:SafetyFusePanel) { $script:SafetyFusePanel.Visible=$true }
+    if($completed) {$script:SafetyFuseSnapshot=$null;if($script:SafetyFuseKeepButton){$script:SafetyFuseKeepButton.Enabled=$false};if($script:SafetyFuseUndoButton){$script:SafetyFuseUndoButton.Enabled=$false}}
+    else {if($script:SafetyFuseStateLabel){$script:SafetyFuseStateLabel.Text='Rollback did not finish. Review the error and click Undo now to retry, or use Recovery.'};if($script:SafetyFuseKeepButton){$script:SafetyFuseKeepButton.Enabled=$false};if($script:SafetyFuseUndoButton){$script:SafetyFuseUndoButton.Enabled=$true}}
+  }
+}
+function Recover-PendingSafetyFuse {
+  if(-not (Test-Path -LiteralPath $script:SafetyFuseFile)) { return }
+  try {
+    $state=Get-Content -LiteralPath $script:SafetyFuseFile -Raw | ConvertFrom-Json -ErrorAction Stop
+    $snapshot=$state.Snapshot
+    $allowed=@{}
+    foreach($keyName in @($state.Keys)) {
+      if(-not $script:RegistryTweaks.ContainsKey([string]$keyName)) { throw 'The pending trial contains an unknown tweak key.' }
+      foreach($definition in $script:RegistryTweaks[[string]$keyName]) { $allowed[('{0}|{1}' -f $definition.Path,$definition.Name)]=$true }
+    }
+    foreach($entry in @($snapshot.Registry)) {
+      if(-not $allowed.ContainsKey(('{0}|{1}' -f $entry.Path,$entry.Name))) { throw 'The pending trial contains an unexpected registry path.' }
+    }
+    $answer=[System.Windows.Forms.MessageBox]::Show('Tweak ybx found a saved rollback from an unfinished tweak trial. Restore the values captured before that trial now? Choosing No keeps the current settings and clears this pending rollback.','Unfinished tweak trial',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button1)
+    if($answer -eq [System.Windows.Forms.DialogResult]::Yes) { Restore-RegistrySnapshot $snapshot;Add-ChangeHistory 'Tweak safety fuse: recover unfinished trial' 'Completed' $true 'Restored the saved pre-trial values after finding an unfinished local trial.';Set-Status 'Recovered values from the unfinished tweak trial.' }
+    Remove-Item -LiteralPath $script:SafetyFuseFile -Force
+  } catch {
+    Show-Notice ('A pending tweak-trial backup could not be recovered or validated. The file was kept for manual review. '+$_.Exception.Message) 'Pending rollback needs review' 'Warning'
+  }
 }
 function Save-Backup {
   New-Item -ItemType Directory -Path $script:StateDir -Force | Out-Null
@@ -632,6 +709,7 @@ function Restore-BraveCleanup {
 function Restore-GamingSetup {
   if(-not (Test-Path -LiteralPath $script:GamingSetupBackupFile)) { Show-Notice 'No previous gaming and privacy setup values were saved yet.';return }
   if(-not $RestoreGamingSetupOnStart -and -not (Confirm-Action 'Restore gaming and privacy setup' 'Restores the five gaming and privacy settings to the values saved before this setup was first applied.')) { return }
+  if($script:SafetyFuseSnapshot){Stop-SafetyFuse 'Keep'}
   if(-not (Is-Admin)) { Relaunch-Admin '-RestoreGamingSetupOnStart';return }
   try {
     $data=Get-Content -LiteralPath $script:GamingSetupBackupFile -Raw | ConvertFrom-Json -ErrorAction Stop
@@ -656,6 +734,7 @@ function Restore-GamingSetup {
 }
 function Apply-Tweaks([string[]]$Keys) {
   if(-not $Keys -or $Keys.Count -eq 0) { Show-Notice 'Select one or more tweaks first.'; return }
+  if($script:SafetyFuseSnapshot) { Show-Notice 'A tweak trial is still active. Click Keep or Undo now in the Safety fuse panel before starting another batch.' 'Finish the active tweak trial' 'Warning';return }
   $labels=@($script:Items | Where-Object {$Keys -contains $_.Key} | ForEach-Object {"- $($_.Name): $($_.Description)"})
   $newline=[Environment]::NewLine
   $confirmation='This applies '+$Keys.Count+' selected tweak(s):'+$newline+$newline+($labels -join $newline)+$newline+$newline+'Your changeable settings and power plan will be backed up. A Windows restore point is attempted first.'
@@ -676,26 +755,37 @@ function Apply-Tweaks([string[]]$Keys) {
   Complete-ApplyTweaks $Keys
 }
 function Complete-ApplyTweaks([string[]]$Keys) {
+  $trialSnapshot=$null;$writeStarted=$false
   try {
+    if(-not $ApplyOnStart -and $script:SafetyFuseSnapshot) { throw 'Finish the active safety-fuse trial before applying another tweak.' }
+    if(-not $ApplyOnStart) { $trialSnapshot=Get-RegistrySnapshot -Keys $Keys -IncludePowerScheme:($Keys -contains 'PowerPlan') }
     if(@($Keys | Where-Object {$script:GamingSetupKeys -contains $_}).Count -gt 0) { Save-GamingSetupBackup }
     Save-Backup
+    if($trialSnapshot -and $script:SafetyFuseTimer) {New-Item -ItemType Directory -Path $script:StateDir -Force | Out-Null;ConvertTo-Json -InputObject @{Keys=@($Keys);Snapshot=$trialSnapshot;StartedAt=(Get-Date).ToString('o');Seconds=60} -Depth 10 | Set-Content -LiteralPath $script:SafetyFuseFile -Encoding UTF8;$script:SafetyFuseSnapshot=$trialSnapshot}
     foreach($keyName in $Keys) {
       if(-not $script:RegistryTweaks.ContainsKey($keyName)) { continue }
       foreach($entry in $script:RegistryTweaks[$keyName]) {
+        $writeStarted=$true
         New-Item -Path $entry.Path -Force | Out-Null
         Set-ItemProperty -Path $entry.Path -Name $entry.Name -Type $entry.Kind -Value $entry.Value
       }
     }
-    if($Keys -contains 'PowerPlan') { & powercfg.exe /setactive SCHEME_MIN 2>$null | Out-Null }
+    if($Keys -contains 'PowerPlan') { $writeStarted=$true;& powercfg.exe /setactive SCHEME_MIN 2>$null | Out-Null }
+    if($trialSnapshot -and $script:SafetyFuseTimer) {
+      $script:SafetyFuseSnapshot=$trialSnapshot;$script:SafetyFuseSeconds=60;$script:SafetyFuseCountdownLabel.Text='Auto-revert in 60 seconds unless you keep this trial.';$script:SafetyFuseStateLabel.Text='Review the change now. Keep it to save this trial, or undo to restore the exact prior values.';$script:SafetyFuseKeepButton.Enabled=$true;$script:SafetyFuseUndoButton.Enabled=$true;$script:SafetyFusePanel.Visible=$true;$script:SafetyFuseTimer.Start()
+    }
     Set-Status 'Selected tweaks applied.'
     $names=@($script:Items | Where-Object {$Keys -contains $_.Key} | ForEach-Object {$_.Name})
     $restartRequired=[bool](@($Keys | Where-Object {$_ -in @('WindowedGameOptimizations','DeliveryOptimization','GameCapture','GameMode','SystemAIModels','VisualEffects','Widgets','PowerPlan','DarkTheme','FileExtensions','HiddenFiles','CenterTaskbar','LongPaths','DisableLockScreen','LogonAcrylic','VerboseLogon','S3Sleep','StartRecommendations','TaskbarSearch','TaskView','MPO')}).Count -gt 0)
     Add-ChangeHistory 'Apply selected tweaks' 'Completed' $restartRequired ($names -join '; ')
     Show-Notice 'The selected tweaks were applied. Some visual changes may need sign-out or restart to fully appear.'
   } catch {
+    $applyError=$_
+    if($writeStarted -and $trialSnapshot) { try { Restore-RegistrySnapshot $trialSnapshot;if(Test-Path -LiteralPath $script:SafetyFuseFile){Remove-Item -LiteralPath $script:SafetyFuseFile -Force -ErrorAction SilentlyContinue};$script:SafetyFuseSnapshot=$null } catch { $applyError.Exception.Data['SafetyFuseRollbackError']=$_.Exception.Message } }
     Set-Status 'An error occurred while applying tweaks.'
-    Add-ChangeHistory 'Apply selected tweaks' 'Failed' $false $_.Exception.Message
-    Show-Notice $_.Exception.Message 'Tweak error' 'Error'
+    $failure=$applyError.Exception.Message;if($applyError.Exception.Data['SafetyFuseRollbackError']){$failure+=' Rollback also reported: '+$applyError.Exception.Data['SafetyFuseRollbackError']}
+    Add-ChangeHistory 'Apply selected tweaks' 'Failed' $false $failure
+    Show-Notice $failure 'Tweak error' 'Error'
   }
 }
 function Apply-MpoSetting([string]$Mode,[switch]$SkipPreparation) {
@@ -786,6 +876,7 @@ function Remove-UltimatePlan {
 function Restore-SavedSettings {
   if(-not (Test-Path -LiteralPath $script:BackupFile)) { Show-Notice 'No saved settings backup was found.'; return }
   if(-not $RestoreOnStart -and -not (Confirm-Action 'Restore saved settings' 'Restores the registry values and power plan saved before the first tweak. It does not restore removed apps or deleted temporary files.')) { return }
+  if($script:SafetyFuseSnapshot){Stop-SafetyFuse 'Keep'}
   if(-not (Is-Admin)) { Relaunch-Admin '-RestoreOnStart'; return }
   $data=Get-Content -LiteralPath $script:BackupFile -Raw | ConvertFrom-Json
   try {
@@ -1653,6 +1744,7 @@ function Set-AppZoom([int]$Delta) {
   if($tabs){Set-TabHeaderLayout;$tabs.Invalidate()}
   if($script:UIZoomLabel){$script:UIZoomLabel.Text=('{0}%' -f $newZoom)}
   if($script:DashboardCards){Update-OverviewLayout}
+  if($script:PerformanceCpuCard){Update-PerformanceLayout}
   if($script:SystemGroups){Update-SystemPageLayout}
   if($script:CatalogGrid){Update-InstallPageLayout}
 }
@@ -1765,6 +1857,103 @@ function Update-Dashboard {
 }
 $refreshDashboard.Add_Click({if(Confirm-Action 'Refresh dashboard' 'Reads Windows version, CPU, graphics card, memory, installed app count, startup count, and free space. It does not change settings.') {Update-Dashboard;Set-Status 'Dashboard refreshed.'}})
 
+$performanceTab=New-Tab 'Performance Lab'
+$performanceTab.AutoScroll=$true
+$performanceTab.Controls.Add((New-Label 'Measure a real workload, compare it with your own earlier capture, and find heavy background processes.' 22 16 1050 30 11))
+$performanceTab.Controls.Add((New-Label 'Profiles are labels only. Proof workflow: capture a baseline, try one tweak batch, capture the same profile within 60 seconds, then Keep or Undo in Tweaks.' 22 44 1050 24 9))
+$script:PerformanceProfile=New-Object System.Windows.Forms.ComboBox
+$script:PerformanceProfile.DropDownStyle='DropDownList';[void]$script:PerformanceProfile.Items.AddRange([object[]]@('Idle desktop','Gaming','Gaming + voice chat','Gaming + streaming','Custom workload'));$script:PerformanceProfile.SelectedIndex=0
+$script:PerformanceProfile.Location=New-Object System.Drawing.Point(24,83);$script:PerformanceProfile.Size=New-Object System.Drawing.Size(210,30);$script:PerformanceProfile.BackColor=[System.Drawing.Color]::FromArgb(35,42,54);$script:PerformanceProfile.ForeColor=[System.Drawing.Color]::White
+$script:PerformanceCaptureButton=New-Button 'Capture 15-second session' 250 80 235;$script:PerformanceCaptureButton.BackColor=[System.Drawing.Color]::FromArgb(37,99,170)
+$script:PerformanceConflictButton=New-Button 'Scan overlays' 498 80 165
+$script:PerformanceTabStatus=New-Label 'Choose a profile, start the workload, then capture for 15 seconds.' 680 84 390 38 9
+$script:PerformanceTabStatus.ForeColor=[System.Drawing.Color]::FromArgb(163,180,201)
+$performanceTab.Controls.AddRange([System.Windows.Forms.Control[]]@($script:PerformanceProfile,$script:PerformanceCaptureButton,$script:PerformanceConflictButton,$script:PerformanceTabStatus))
+function New-PerformanceCard([string]$Caption,[string]$Initial,[System.Drawing.Color]$Accent) {
+  $panel=New-Object System.Windows.Forms.Panel;$panel.BackColor=[System.Drawing.Color]::FromArgb(31,39,52);$panel.Height=94
+  $panel.Add_Paint({param($sender,$eventArgs)$pen=New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(51,67,88),1);try{$eventArgs.Graphics.DrawRectangle($pen,0,0,($sender.ClientSize.Width-1),($sender.ClientSize.Height-1))}finally{$pen.Dispose()}})
+  $caption=New-Label $Caption 15 11 320 20 9;$caption.ForeColor=[System.Drawing.Color]::FromArgb(158,180,207)
+  $value=New-Label $Initial 15 35 320 47 13;$value.ForeColor=$Accent
+  $panel.Controls.AddRange([System.Windows.Forms.Control[]]@($caption,$value));return @{Panel=$panel;Caption=$caption;Value=$value}
+}
+$script:PerformanceCpuCard=New-PerformanceCard 'CPU use during capture' 'Not measured yet' ([System.Drawing.Color]::FromArgb(108,178,255))
+$script:PerformanceMemoryCard=New-PerformanceCard 'System memory load' 'Not measured yet' ([System.Drawing.Color]::FromArgb(113,211,190))
+$script:PerformanceRadarCard=New-PerformanceCard 'Bottleneck radar' 'Waiting for a capture' ([System.Drawing.Color]::FromArgb(255,194,112))
+$performanceTab.Controls.AddRange([System.Windows.Forms.Control[]]@($script:PerformanceCpuCard.Panel,$script:PerformanceMemoryCard.Panel,$script:PerformanceRadarCard.Panel))
+$script:PerformanceComparisonLabel=New-Label 'Drift watch: no earlier capture for this profile yet.' 24 188 1050 25 9;$script:PerformanceComparisonLabel.ForeColor=[System.Drawing.Color]::FromArgb(163,180,201);$performanceTab.Controls.Add($script:PerformanceComparisonLabel)
+$script:PerformanceProcessHeading=New-Label 'Background map · top CPU and memory processes' 24 218 880 26 11;$performanceTab.Controls.Add($script:PerformanceProcessHeading)
+$script:PerformanceProcessList=New-Object System.Windows.Forms.ListView
+$script:PerformanceProcessList.Location=New-Object System.Drawing.Point(24,248);$script:PerformanceProcessList.Size=New-Object System.Drawing.Size(1050,245);$script:PerformanceProcessList.Anchor='Top,Left,Right';$script:PerformanceProcessList.View='Details';$script:PerformanceProcessList.FullRowSelect=$true;$script:PerformanceProcessList.GridLines=$true;$script:PerformanceProcessList.BackColor=[System.Drawing.Color]::FromArgb(29,35,46);$script:PerformanceProcessList.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
+[void]$script:PerformanceProcessList.Columns.Add('Process',260);[void]$script:PerformanceProcessList.Columns.Add('Average CPU',125);[void]$script:PerformanceProcessList.Columns.Add('Memory at start',150);[void]$script:PerformanceProcessList.Columns.Add('Memory at end',150);[void]$script:PerformanceProcessList.Columns.Add('Observed growth',145);$performanceTab.Controls.Add($script:PerformanceProcessList)
+$script:PerformanceGrowthLabel=New-Label 'RAM growth watch: capture a workload to check for short-term working-set growth. Growth alone does not prove a memory leak.' 24 501 1050 35 9;$script:PerformanceGrowthLabel.ForeColor=[System.Drawing.Color]::FromArgb(163,180,201);$performanceTab.Controls.Add($script:PerformanceGrowthLabel)
+$script:PerformanceConflictLabel=New-Label 'Overlay scanner: not run yet. It only checks process names and never closes anything.' 24 541 1050 38 9;$script:PerformanceConflictLabel.ForeColor=[System.Drawing.Color]::FromArgb(163,180,201);$performanceTab.Controls.Add($script:PerformanceConflictLabel)
+$script:PerformanceExportButton=New-Button 'Export private summary' 24 589 205;$script:PerformanceImportButton=New-Button 'Compare shared summary' 242 589 215;$script:PerformanceClearButton=New-Button 'Clear local capture history' 470 589 220
+$performanceTab.Controls.AddRange([System.Windows.Forms.Control[]]@($script:PerformanceExportButton,$script:PerformanceImportButton,$script:PerformanceClearButton))
+$performanceTab.Controls.Add((New-Label 'Only measured CPU and Windows memory-load values are reported. GPU use, disk latency, FPS, and frame times are not measured here.' 24 630 1050 38 9))
+$script:PerformanceCaptures=@()
+function Read-PerformanceHistory {
+  if(-not (Test-Path -LiteralPath $script:PerformanceHistoryFile)){return @()}
+  try {$records=@(Get-Content -LiteralPath $script:PerformanceHistoryFile -Raw | ConvertFrom-Json -ErrorAction Stop);return @($records | Where-Object {Test-PerformanceCapture $_})}catch{return @()}
+}
+function Save-PerformanceHistory([object[]]$Records) {
+  New-Item -ItemType Directory -Path $script:StateDir -Force | Out-Null
+  ConvertTo-Json -InputObject @($Records) -Depth 8 | Set-Content -LiteralPath $script:PerformanceHistoryFile -Encoding UTF8
+}
+function Update-PerformanceDisplay($Capture) {
+  if(-not $Capture){return}
+  $script:PerformanceCpuCard.Value.Text=('Average {0:N1}%   ·   peak {1:N1}%' -f [double]$Capture.CpuAverage,[double]$Capture.CpuPeak)
+  if($null -ne $Capture.MemoryLoadAverage){$script:PerformanceMemoryCard.Value.Text=('Average {0:N1}%   ·   peak {1}%' -f [double]$Capture.MemoryLoadAverage,[int]$Capture.MemoryLoadPeak)}else{$script:PerformanceMemoryCard.Value.Text='Not available on this PC'}
+  $script:PerformanceRadarCard.Value.Text=Get-PerformanceAssessment $Capture
+  $script:PerformanceProcessList.Items.Clear();$growthCandidates=@()
+  foreach($process in @($Capture.TopProcesses)) {
+    $row=New-Object System.Windows.Forms.ListViewItem([string]$process.Name);[void]$row.SubItems.Add(('{0:N1}%' -f [double]$process.AverageCpu));[void]$row.SubItems.Add(('{0:N1} MB' -f [double]$process.StartWorkingSetMB));[void]$row.SubItems.Add(('{0:N1} MB' -f [double]$process.EndWorkingSetMB));[void]$row.SubItems.Add(('{0:+0.0;-0.0;0} MB' -f [double]$process.GrowthMB));[void]$script:PerformanceProcessList.Items.Add($row)
+    if([double]$process.GrowthMB -ge 100){$growthCandidates+=@(('{0} (+{1:N0} MB)' -f $process.Name,[double]$process.GrowthMB))}
+  }
+  if($growthCandidates.Count){$script:PerformanceGrowthLabel.Text=('RAM growth watch: noticeable short-term working-set growth observed in '+($growthCandidates -join ', ')+'. Repeat the same workload; this does not establish a leak.')}
+  else{$script:PerformanceGrowthLabel.Text='RAM growth watch: no process in the displayed list grew by 100 MB or more during this sample. Growth alone would not prove a memory leak.'}
+  $comparison=Compare-PerformanceCaptures $Capture $script:PerformanceCaptures
+  if($comparison){$memoryText='memory load unavailable';if($null -ne $comparison.MemoryDelta){$memoryText=('memory load {0:+0.0;-0.0;0} points' -f [double]$comparison.MemoryDelta)};$script:PerformanceComparisonLabel.Text=('Drift watch vs {0}: CPU average {1:+0.0;-0.0;0} points; {2}. Run the same profile and workload for a useful comparison.' -f ([datetime]$comparison.CapturedAt).ToLocalTime().ToString('g'),[double]$comparison.CpuDelta,$memoryText)}
+  else{$script:PerformanceComparisonLabel.Text='Drift watch: this is the first saved capture for this profile. Future captures with the same profile will be compared.'}
+}
+function Update-PerformanceLayout {
+  if(-not $performanceTab -or $performanceTab.ClientSize.Width -lt 300){return}
+  $scale=1.0;if($script:AppZoom){$scale=$script:AppZoom/100.0};$margin=[int](24*$scale);$gap=[int](12*$scale);$available=[Math]::Max(280,$performanceTab.ClientSize.Width-($margin*2)-18);$cardWidth=[int][Math]::Floor(($available-($gap*2))/3);$cardHeight=[int](94*$scale);$narrow=$available -lt [int](900*$scale)
+  if($narrow){$captureX=$margin;$script:PerformanceConflictButton.Location=New-Object System.Drawing.Point(($margin+[int](250*$scale)),[int](120*$scale));$script:PerformanceTabStatus.Location=New-Object System.Drawing.Point($margin,[int](157*$scale));$script:PerformanceTabStatus.Width=$available;$cardY=[int](202*$scale);$comparisonY=[int](305*$scale);$headingY=[int](336*$scale);$listY=[int](366*$scale);$listHeight=[int](220*$scale);$growthY=[int](595*$scale);$conflictY=[int](635*$scale);$buttonY=[int](685*$scale);$noteY=[int](728*$scale)}
+  else {$captureX=[int](250*$scale);$script:PerformanceConflictButton.Location=New-Object System.Drawing.Point([int](498*$scale),[int](80*$scale));$script:PerformanceTabStatus.Location=New-Object System.Drawing.Point([int](680*$scale),[int](84*$scale));$script:PerformanceTabStatus.Width=[Math]::Max(120,($available-[int](656*$scale)));$cardY=[int](120*$scale);$comparisonY=[int](222*$scale);$headingY=[int](252*$scale);$listY=[int](282*$scale);$listHeight=[int](245*$scale);$growthY=[int](535*$scale);$conflictY=[int](575*$scale);$buttonY=[int](625*$scale);$noteY=[int](665*$scale)}
+  $script:PerformanceProfile.Location=New-Object System.Drawing.Point($margin,[int](83*$scale));$script:PerformanceCaptureButton.Location=New-Object System.Drawing.Point($captureX,$(if($narrow){[int](120*$scale)}else{[int](80*$scale)}));$script:PerformanceProfile.Width=[int](210*$scale);$script:PerformanceCaptureButton.Width=[int](235*$scale);$script:PerformanceConflictButton.Width=[int](165*$scale)
+  $cards=@($script:PerformanceCpuCard,$script:PerformanceMemoryCard,$script:PerformanceRadarCard);for($index=0;$index -lt $cards.Count;$index++){$cards[$index].Panel.Bounds=New-Object System.Drawing.Rectangle(($margin+$index*($cardWidth+$gap)),$cardY,$cardWidth,$cardHeight);$cards[$index].Caption.Width=[Math]::Max(40,($cardWidth-30));$cards[$index].Value.Width=[Math]::Max(40,($cardWidth-30));$cards[$index].Value.Height=[Math]::Max(30,($cardHeight-42))}
+  $script:PerformanceComparisonLabel.Location=New-Object System.Drawing.Point($margin,$comparisonY);$script:PerformanceComparisonLabel.Width=$available;$script:PerformanceProcessHeading.Location=New-Object System.Drawing.Point($margin,$headingY);$script:PerformanceProcessHeading.Width=$available;$script:PerformanceProcessList.Bounds=New-Object System.Drawing.Rectangle($margin,$listY,$available,[Math]::Max(150,$listHeight));$script:PerformanceGrowthLabel.Location=New-Object System.Drawing.Point($margin,$growthY);$script:PerformanceGrowthLabel.Width=$available;$script:PerformanceConflictLabel.Location=New-Object System.Drawing.Point($margin,$conflictY);$script:PerformanceConflictLabel.Width=$available
+  $script:PerformanceExportButton.Location=New-Object System.Drawing.Point($margin,$buttonY);$script:PerformanceImportButton.Location=New-Object System.Drawing.Point(($margin+[int](218*$scale)),$buttonY);$script:PerformanceClearButton.Location=New-Object System.Drawing.Point(($margin+[int](446*$scale)),$buttonY);$performanceTab.Controls | Where-Object {$_ -is [System.Windows.Forms.Label] -and $_.Text -like 'Only measured CPU*'} | ForEach-Object {$_.Location=New-Object System.Drawing.Point($margin,$noteY);$_.Width=$available}
+}
+$performanceTab.Add_SizeChanged({Update-PerformanceLayout});Update-PerformanceLayout
+$script:PerformanceCaptures=@(Read-PerformanceHistory)
+if($script:PerformanceCaptures.Count){$latest=@($script:PerformanceCaptures | Sort-Object {[datetime]$_.CapturedAt} -Descending | Select-Object -First 1)[0];Update-PerformanceDisplay $latest}
+$script:PerformanceCaptureButton.Add_Click({
+  if($script:BackgroundJobs.ContainsKey('performance-capture')){return}
+  $profile=[string]$script:PerformanceProfile.SelectedItem;if(-not $profile){$profile='Custom workload'}
+  $script:PerformanceCaptureButton.Enabled=$false;$script:PerformanceTabStatus.Text='Sampling local process CPU and memory for 15 seconds...';Start-UiBackgroundTask -Name 'performance-capture' -ScriptBlock $script:PerformanceCaptureWorker -Arguments @($profile,15);if($script:BackgroundJobs.ContainsKey('performance-capture')){Set-Status ('Capturing performance for profile: '+$profile)}else{$script:PerformanceCaptureButton.Enabled=$true;$script:PerformanceTabStatus.Text='The background capture could not start.'}
+})
+$script:PerformanceConflictButton.Add_Click({$script:PerformanceConflictButton.Enabled=$false;$script:PerformanceTabStatus.Text='Checking currently running process names...';Start-UiBackgroundTask -Name 'performance-conflicts' -ScriptBlock $script:OverlayConflictWorker;if($script:BackgroundJobs.ContainsKey('performance-conflicts')){Set-Status 'Scanning for possible overlay overlap. No apps will be closed.'}else{$script:PerformanceConflictButton.Enabled=$true;$script:PerformanceTabStatus.Text='The background overlay check could not start.'}})
+$script:PerformanceExportButton.Add_Click({
+  if(-not $script:PerformanceCaptures.Count){Show-Notice 'Capture a session before exporting its summary.';return}
+  $capture=@($script:PerformanceCaptures | Sort-Object {[datetime]$_.CapturedAt} -Descending | Select-Object -First 1)[0];$export=New-PrivatePerformanceSummary $capture
+  $dialog=New-Object System.Windows.Forms.SaveFileDialog;$dialog.Filter='Tweak ybx performance summary (*.json)|*.json';$dialog.FileName=('Tweak-ybx-summary-{0}.json' -f (Get-Date -Format 'yyyyMMdd-HHmm'));$dialog.Title='Export aggregate performance summary'
+  try{if($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){ConvertTo-Json -InputObject $export -Depth 5 | Set-Content -LiteralPath $dialog.FileName -Encoding UTF8;Set-Status 'Aggregate summary exported. Process names, PIDs, and file paths were excluded.';Show-Notice 'The exported summary contains aggregate CPU and memory-load measurements only. It does not include process names, PIDs, paths, account details, or automatic sharing.'}}finally{$dialog.Dispose()}
+})
+$script:PerformanceImportButton.Add_Click({
+  $dialog=New-Object System.Windows.Forms.OpenFileDialog;$dialog.Filter='Tweak ybx performance summary (*.json)|*.json';$dialog.Title='Compare a manually shared aggregate summary'
+  try {
+    if($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK){return}
+    if((Get-Item -LiteralPath $dialog.FileName -ErrorAction Stop).Length -gt 65536){Show-Notice 'The selected file is larger than the supported summary size.' 'Summary too large' 'Warning';return}
+    $rawCapture=Get-Content -LiteralPath $dialog.FileName -Raw | ConvertFrom-Json -ErrorAction Stop
+    $incoming=[pscustomobject]@{Schema=[int]$rawCapture.Schema;Profile=[string]$rawCapture.Profile;CapturedAt=[string]$rawCapture.CapturedAt;DurationSeconds=[double]$rawCapture.DurationSeconds;SampleCount=[int]$rawCapture.SampleCount;CpuAverage=[double]$rawCapture.CpuAverage;CpuPeak=[double]$rawCapture.CpuPeak;MemoryLoadAverage=$rawCapture.MemoryLoadAverage;MemoryLoadPeak=$rawCapture.MemoryLoadPeak;VisibleProcessCount=0;TopProcesses=@();Source='Manually imported aggregate summary';Notes='No process-level information was imported.'}
+    if(-not (Test-PerformanceCapture $incoming)){Show-Notice 'This file is not a valid Tweak ybx aggregate summary.' 'Summary not accepted' 'Warning';return}
+    $script:PerformanceCaptures=@($script:PerformanceCaptures)+@($incoming)
+    if($script:PerformanceCaptures.Count -gt 24){$script:PerformanceCaptures=@($script:PerformanceCaptures | Sort-Object {[datetime]$_.CapturedAt} -Descending | Select-Object -First 24)}
+    Save-PerformanceHistory $script:PerformanceCaptures;Update-PerformanceDisplay $incoming;Set-Status 'Manual summary imported locally. No network connection was made.'
+  } catch {Show-Notice ('Could not read the selected summary. '+$_.Exception.Message) 'Import failed' 'Warning'} finally {$dialog.Dispose()}
+})
+$script:PerformanceClearButton.Add_Click({if(-not $script:PerformanceCaptures.Count){Set-Status 'There are no saved performance captures to clear.';return};if(-not (Confirm-Action 'Clear performance history' 'Deletes only the local Tweak ybx performance capture file. It does not change Windows settings.')){return};if(Test-Path -LiteralPath $script:PerformanceHistoryFile){Remove-Item -LiteralPath $script:PerformanceHistoryFile -Force};$script:PerformanceCaptures=@();$script:PerformanceProcessList.Items.Clear();$script:PerformanceCpuCard.Value.Text='Not measured yet';$script:PerformanceMemoryCard.Value.Text='Not measured yet';$script:PerformanceRadarCard.Value.Text='Waiting for a capture';$script:PerformanceComparisonLabel.Text='Drift watch: no earlier capture for this profile yet.';Set-Status 'Local performance history cleared.'})
 $installTab=New-Tab 'Install'
 $script:CatalogIntroLabel=New-Label 'Browse apps and select them for package actions.' 20 10 800 28 10
 $installTab.Controls.Add($script:CatalogIntroLabel)
@@ -2033,26 +2222,38 @@ $applyButton=New-Button 'Apply selected tweaks' 22 462 205
 $applyButton.BackColor=[System.Drawing.Color]::FromArgb(37,99,170)
 $tweaksTab.Controls.Add($applyButton)
 $tweaksTab.Controls.Add((New-Label 'Selecting a preset changes this checklist only. Apply asks for confirmation before changing Windows.' 22 478 1000 30 9))
-  $tweaksTab.Controls.Add((New-Label 'Gaming and privacy setup' 22 512 240 24 11))
-  $gamingSetupButton=New-Button 'Apply gaming and privacy setup' 22 544 245
-  $restoreGamingSetupButton=New-Button 'Restore previous values' 280 544 205
+$script:SafetyFusePanel=New-Object System.Windows.Forms.Panel;$script:SafetyFusePanel.Location=New-Object System.Drawing.Point(22,510);$script:SafetyFusePanel.Size=New-Object System.Drawing.Size(1038,48);$script:SafetyFusePanel.BackColor=[System.Drawing.Color]::FromArgb(31,39,52);$script:SafetyFusePanel.Visible=$true
+$script:SafetyFusePanel.Add_Paint({param($sender,$eventArgs)$pen=New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(51,67,88),1);try{$eventArgs.Graphics.DrawRectangle($pen,0,0,($sender.ClientSize.Width-1),($sender.ClientSize.Height-1))}finally{$pen.Dispose()}})
+$script:SafetyFuseStateLabel=New-Label 'Safety fuse is ready. Applied tweaks can be reviewed for 60 seconds and automatically reverted unless kept.' 12 6 660 34 9
+$script:SafetyFuseCountdownLabel=New-Label 'Not active' 685 11 190 24 9;$script:SafetyFuseCountdownLabel.ForeColor=[System.Drawing.Color]::FromArgb(255,194,112)
+$script:SafetyFuseKeepButton=New-Button 'Keep' 885 8 65;$script:SafetyFuseKeepButton.Enabled=$false
+$script:SafetyFuseUndoButton=New-Button 'Undo now' 960 8 75;$script:SafetyFuseUndoButton.Enabled=$false
+$script:SafetyFusePanel.Controls.AddRange([System.Windows.Forms.Control[]]@($script:SafetyFuseStateLabel,$script:SafetyFuseCountdownLabel,$script:SafetyFuseKeepButton,$script:SafetyFuseUndoButton));$tweaksTab.Controls.Add($script:SafetyFusePanel)
+$script:SafetyFuseTimer=New-Object System.Windows.Forms.Timer;$script:SafetyFuseTimer.Interval=1000
+$script:SafetyFuseTimer.Add_Tick({$script:SafetyFuseSeconds--;if($script:SafetyFuseSeconds -le 0){$script:SafetyFuseTimer.Stop();Stop-SafetyFuse 'Undo'}else{$script:SafetyFuseCountdownLabel.Text=('Auto-revert in {0} seconds unless you keep this trial.' -f $script:SafetyFuseSeconds)}})
+$script:SafetyFuseKeepButton.Add_Click({Stop-SafetyFuse 'Keep'})
+$script:SafetyFuseUndoButton.Add_Click({Stop-SafetyFuse 'Undo'})
+$script:Form.Add_FormClosing({$script:FormClosingNow=$true;if($script:SafetyFuseSnapshot){$script:SafetyFuseTimer.Stop();Stop-SafetyFuse 'Undo'}})
+  $tweaksTab.Controls.Add((New-Label 'Gaming and privacy setup' 22 574 240 24 11))
+  $gamingSetupButton=New-Button 'Apply gaming and privacy setup' 22 606 245
+  $restoreGamingSetupButton=New-Button 'Restore previous values' 280 606 205
   $gamingSetupButton.BackColor=[System.Drawing.Color]::FromArgb(37,99,170)
   $tweaksTab.Controls.AddRange([System.Windows.Forms.Control[]]@($gamingSetupButton,$restoreGamingSetupButton))
-  $tweaksTab.Controls.Add((New-Label 'Applies all five settings together. Restore returns them to the values saved before the first application.' 22 588 1020 34 9))
-  $tweaksTab.Controls.Add((New-Label 'Special settings' 22 630 160 24 11))
-  $tweaksTab.Controls.Add((New-Label 'MPO display mode' 22 662 120 28 9))
+  $tweaksTab.Controls.Add((New-Label 'Applies all five settings together. Restore returns them to the values saved before the first application.' 22 650 1020 34 9))
+  $tweaksTab.Controls.Add((New-Label 'Special settings' 22 692 160 24 11))
+  $tweaksTab.Controls.Add((New-Label 'MPO display mode' 22 724 120 28 9))
 $mpoMode=New-Object System.Windows.Forms.ComboBox
 $mpoMode.DropDownStyle='DropDownList';[void]$mpoMode.Items.AddRange([object[]]@('Enabled (Windows default)','Disabled (Compatibility)','Fully Disabled'));$mpoMode.SelectedIndex=-1
 $mpoMode.BackColor=[System.Drawing.Color]::FromArgb(35,42,54);$mpoMode.ForeColor=[System.Drawing.Color]::White
-  $mpoMode.Location=New-Object System.Drawing.Point(145,658);$mpoMode.Size=New-Object System.Drawing.Size(235,30);$tweaksTab.Controls.Add($mpoMode)
-  $mpoButton=New-Button 'Apply MPO mode' 392 654 160;$tweaksTab.Controls.Add($mpoButton)
-  $ultimateEnable=New-Button 'Enable Ultimate Performance' 570 654 220;$ultimateDisable=New-Button 'Remove Tweak ybx plan' 805 654 205
+  $mpoMode.Location=New-Object System.Drawing.Point(145,720);$mpoMode.Size=New-Object System.Drawing.Size(235,30);$tweaksTab.Controls.Add($mpoMode)
+  $mpoButton=New-Button 'Apply MPO mode' 392 716 160;$tweaksTab.Controls.Add($mpoButton)
+  $ultimateEnable=New-Button 'Enable Ultimate Performance' 570 716 220;$ultimateDisable=New-Button 'Remove Tweak ybx plan' 805 716 205
 $tweaksTab.Controls.AddRange([System.Windows.Forms.Control[]]@($ultimateEnable,$ultimateDisable))
-  $tweaksTab.Controls.Add((New-Label 'MPO can affect display behavior; restart may be needed. Ultimate Performance is intended for plugged-in desktops and can increase power use and heat.' 22 696 1030 34 9))
-  $tweaksTab.Controls.Add((New-Label 'Brave AI and News' 22 744 240 24 11))
-  $tweaksTab.Controls.Add((New-Label 'One action saves and verifies policies for Brave Leo AI Chat and Brave News. Then choose Brave Menu > Exit, reopen Brave, and confirm at brave://policy. Restore the saved values here.' 22 774 1030 42 9))
-  $braveCleanupButton=New-Button 'Disable Brave AI & News' 22 824 205
-  $restoreBraveButton=New-Button 'Restore Brave settings' 240 824 205
+  $tweaksTab.Controls.Add((New-Label 'MPO can affect display behavior; restart may be needed. Ultimate Performance is intended for plugged-in desktops and can increase power use and heat.' 22 758 1030 34 9))
+  $tweaksTab.Controls.Add((New-Label 'Brave AI and News' 22 806 240 24 11))
+  $tweaksTab.Controls.Add((New-Label 'One action saves and verifies policies for Brave Leo AI Chat and Brave News. Then choose Brave Menu > Exit, reopen Brave, and confirm at brave://policy. Restore the saved values here.' 22 836 1030 42 9))
+  $braveCleanupButton=New-Button 'Disable Brave AI & News' 22 886 205
+  $restoreBraveButton=New-Button 'Restore Brave settings' 240 886 205
   $braveCleanupButton.BackColor=[System.Drawing.Color]::FromArgb(37,99,170)
   $tweaksTab.Controls.AddRange([System.Windows.Forms.Control[]]@($braveCleanupButton,$restoreBraveButton))
   $gamingSetupButton.Add_Click({Apply-Tweaks $script:GamingSetupKeys})
@@ -2147,6 +2348,92 @@ $script:DashboardWorker={
   $free='Unknown';$disk='Unknown';if($drive){$free='{0:N1} GB' -f ($drive.Free/1GB);$disk=$free+' free'}
   [pscustomobject]@{Windows=$(if($os){'{0} ({1})' -f $os.Caption,$os.Version}else{'Not available'});CPU=$(if($cpu){[string]$cpu.Name}else{'Not available'});Memory=$memory;Disk=$disk;Free=$free;GPU=$(if($gpu){[string]$gpu.Name}else{'Not detected'})}
 }
+$script:PerformanceCaptureWorker={
+  param([string]$Profile,[int]$DurationSeconds)
+  $ErrorActionPreference='Stop';$DurationSeconds=[Math]::Max(2,[Math]::Min(60,$DurationSeconds));$coreCount=[Math]::Max(1,[Environment]::ProcessorCount);$memoryApi=$false
+  try {
+    if(-not ('YbxPerfMemoryStatus' -as [type])) {
+      Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class YbxPerfMemoryStatus {
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Auto)]
+  public sealed class MemoryStatus {
+    public uint Length; public uint Load; public ulong TotalPhysical; public ulong AvailablePhysical;
+    public ulong TotalPageFile; public ulong AvailablePageFile; public ulong TotalVirtual; public ulong AvailableVirtual; public ulong AvailableExtendedVirtual;
+    public MemoryStatus() { Length=(uint)Marshal.SizeOf(typeof(MemoryStatus)); }
+  }
+  [DllImport("kernel32.dll", SetLastError=true)] [return: MarshalAs(UnmanagedType.Bool)]
+  private static extern bool GlobalMemoryStatusEx([In, Out] MemoryStatus status);
+  public static int GetLoad() { var status=new MemoryStatus(); return GlobalMemoryStatusEx(status) ? (int)status.Load : -1; }
+}
+'@ -ErrorAction Stop
+    }
+    $memoryApi=$true
+  } catch { $memoryApi=$false }
+  function Get-YbxPerfMemoryLoad { if(-not $memoryApi){return $null};try{$value=[YbxPerfMemoryStatus]::GetLoad();if($value -ge 0 -and $value -le 100){return $value}}catch{};return $null }
+  function Get-YbxPerfProcessSnapshot {
+    $items=@{}
+    foreach($process in @(Get-Process -ErrorAction SilentlyContinue)) {
+      try {$id=[int]$process.Id;$name=[string]$process.ProcessName;$cpu=[double]$process.TotalProcessorTime.TotalMilliseconds;$ws=[long]$process.WorkingSet64;$private=[long]$process.PrivateMemorySize64;$items[[string]$id]=@{Id=$id;Name=$name;CpuMs=$cpu;WorkingSet=$ws;PrivateBytes=$private}} catch {} finally {try{$process.Dispose()}catch{}}
+    }
+    return $items
+  }
+  $startedAt=[DateTime]::UtcNow;$watch=[Diagnostics.Stopwatch]::StartNew();$first=Get-YbxPerfProcessSnapshot;$previous=$first;$stats=@{};$cpuSamples=New-Object System.Collections.ArrayList;$memorySamples=New-Object System.Collections.ArrayList
+  $memoryLoad=Get-YbxPerfMemoryLoad;if($null -ne $memoryLoad){[void]$memorySamples.Add([int]$memoryLoad)};$sampleCount=0
+  while($watch.Elapsed.TotalSeconds -lt $DurationSeconds) {
+    Start-Sleep -Milliseconds 900;$current=Get-YbxPerfProcessSnapshot;$elapsedMs=[Math]::Max(1.0,($watch.Elapsed.TotalMilliseconds-([double]$sampleCount*900.0)));$totalCpuMs=0.0
+    foreach($id in $current.Keys) {
+      $item=$current[$id]
+      if(-not $stats.ContainsKey($id)) {$startWs=[long]$item.WorkingSet;$startPrivate=[long]$item.PrivateBytes;if($first.ContainsKey($id)){$startWs=[long]$first[$id].WorkingSet;$startPrivate=[long]$first[$id].PrivateBytes};$stats[$id]=@{Id=[int]$item.Id;Name=[string]$item.Name;StartWorkingSet=$startWs;EndWorkingSet=[long]$item.WorkingSet;PeakWorkingSet=[long]$item.WorkingSet;StartPrivate=$startPrivate;EndPrivate=[long]$item.PrivateBytes;CpuMs=0.0}}
+      $stat=$stats[$id];$stat.EndWorkingSet=[long]$item.WorkingSet;$stat.EndPrivate=[long]$item.PrivateBytes;$stat.PeakWorkingSet=[Math]::Max([long]$stat.PeakWorkingSet,[long]$item.WorkingSet)
+      if($previous.ContainsKey($id) -and $previous[$id].Name -eq $item.Name) {$delta=[double]$item.CpuMs-[double]$previous[$id].CpuMs;if($delta -ge 0){$stat.CpuMs+=$delta;$totalCpuMs+=$delta}}
+    }
+    [void]$cpuSamples.Add([Math]::Round([Math]::Min(100.0,($totalCpuMs/($elapsedMs*$coreCount))*100.0),2));$memoryLoad=Get-YbxPerfMemoryLoad;if($null -ne $memoryLoad){[void]$memorySamples.Add([int]$memoryLoad)};$previous=$current;$sampleCount++
+  }
+  $watch.Stop();$duration=[Math]::Max(1.0,$watch.Elapsed.TotalSeconds);$chosen=@{}
+  foreach($item in @($stats.Values | Sort-Object CpuMs -Descending | Select-Object -First 6)+@($stats.Values | Sort-Object PeakWorkingSet -Descending | Select-Object -First 6)){$chosen[[string]$item.Id]=$item}
+  $top=@();foreach($item in @($chosen.Values | Sort-Object PeakWorkingSet -Descending)){$top+=@{Name=[string]$item.Name;AverageCpu=[Math]::Round(([double]$item.CpuMs/($duration*$coreCount))*100.0,2);StartWorkingSetMB=[Math]::Round(([double]$item.StartWorkingSet/1MB),1);EndWorkingSetMB=[Math]::Round(([double]$item.EndWorkingSet/1MB),1);PeakWorkingSetMB=[Math]::Round(([double]$item.PeakWorkingSet/1MB),1);GrowthMB=[Math]::Round((([double]$item.EndWorkingSet-[double]$item.StartWorkingSet)/1MB),1)}}
+  $cpuAvg=0.0;$cpuPeak=0.0;if($cpuSamples.Count){$cpuAvg=[Math]::Round((($cpuSamples|Measure-Object -Average).Average),2);$cpuPeak=[Math]::Round((($cpuSamples|Measure-Object -Maximum).Maximum),2)}
+  $memAvg=$null;$memPeak=$null;if($memorySamples.Count){$memAvg=[Math]::Round((($memorySamples|Measure-Object -Average).Average),1);$memPeak=[int](($memorySamples|Measure-Object -Maximum).Maximum)}
+  [pscustomobject]@{Schema=1;Profile=$Profile;CapturedAt=$startedAt.ToString('o');DurationSeconds=[Math]::Round($duration,1);SampleCount=$sampleCount;CpuAverage=$cpuAvg;CpuPeak=$cpuPeak;MemoryLoadAverage=$memAvg;MemoryLoadPeak=$memPeak;VisibleProcessCount=$first.Count;TopProcesses=@($top);Source='Tweak ybx local process sampling';Notes='CPU is estimated from accessible process CPU-time deltas and normalized by logical processor count. Working set is process memory, not unique physical RAM. Windows memory-load data may be unavailable.'}
+}
+function Get-PerformanceAssessment($Capture) {
+  if(-not $Capture -or [int]$Capture.SampleCount -lt 1){return 'No valid sample was captured.'}
+  $cpuHot=([double]$Capture.CpuAverage -ge 80 -and [double]$Capture.CpuPeak -ge 95);$ramKnown=$null -ne $Capture.MemoryLoadAverage;$ramHot=$ramKnown -and [double]$Capture.MemoryLoadAverage -ge 90
+  if($cpuHot -and $ramHot){return 'CPU and system memory were both heavily used during this sample. This is a clue, not proof of the cause.'}
+  if($cpuHot){return 'High CPU use appeared during this sample. Review the process list and repeat under the same workload.'}
+  if($ramHot){return 'System memory use was high during this sample. Review the process list and repeat under the same workload.'}
+  if(-not $ramKnown){return 'No sustained CPU pressure was detected. System memory, GPU, disk latency, and frame time were not fully available here.'}
+  return 'No strong CPU or memory pressure appeared in this short sample. This does not rule out GPU, disk, driver, heat, or game-specific issues.'
+}
+function Compare-PerformanceCaptures($Capture,[object[]]$History) {
+  $baseline=@($History | Where-Object {$_.Profile -eq $Capture.Profile -and $_.CapturedAt -ne $Capture.CapturedAt} | Sort-Object {[datetime]$_.CapturedAt} -Descending | Select-Object -First 1)
+  if(-not $baseline.Count){return $null};$previous=$baseline[0]
+  return [pscustomobject]@{CapturedAt=[string]$previous.CapturedAt;CpuDelta=[Math]::Round(([double]$Capture.CpuAverage-[double]$previous.CpuAverage),2);MemoryDelta=$(if($null -ne $Capture.MemoryLoadAverage -and $null -ne $previous.MemoryLoadAverage){[Math]::Round(([double]$Capture.MemoryLoadAverage-[double]$previous.MemoryLoadAverage),1)}else{$null})}
+}
+function Test-PerformanceCapture($Capture) {
+  try {
+    if([int]$Capture.Schema -ne 1 -or [string]$Capture.Profile -notin @('Idle desktop','Gaming','Gaming + voice chat','Gaming + streaming','Custom workload')){return $false}
+    $capturedAt=[datetime]::MinValue;if(-not [datetime]::TryParse([string]$Capture.CapturedAt,[ref]$capturedAt)){return $false}
+    $cpuAvg=[double]$Capture.CpuAverage;$cpuPeak=[double]$Capture.CpuPeak
+    if([double]::IsNaN($cpuAvg) -or [double]::IsInfinity($cpuAvg) -or [double]::IsNaN($cpuPeak) -or [double]::IsInfinity($cpuPeak) -or $cpuAvg -lt 0 -or $cpuAvg -gt $cpuPeak -or $cpuPeak -gt 100){return $false}
+    if([int]$Capture.SampleCount -lt 1 -or [int]$Capture.SampleCount -gt 100 -or [double]$Capture.DurationSeconds -lt 1 -or [double]$Capture.DurationSeconds -gt 60){return $false}
+    if($null -ne $Capture.MemoryLoadAverage -and ([double]$Capture.MemoryLoadAverage -lt 0 -or [double]$Capture.MemoryLoadAverage -gt 100)){return $false}
+    if($null -ne $Capture.MemoryLoadPeak -and ([int]$Capture.MemoryLoadPeak -lt 0 -or [int]$Capture.MemoryLoadPeak -gt 100)){return $false}
+    return $true
+  } catch {return $false}
+}
+function New-PrivatePerformanceSummary($Capture) {
+  if(-not (Test-PerformanceCapture $Capture)) { throw 'The capture is incomplete and cannot be exported.' }
+  return [pscustomobject]@{Schema=1;Profile=[string]$Capture.Profile;CapturedAt=[string]$Capture.CapturedAt;DurationSeconds=[double]$Capture.DurationSeconds;SampleCount=[int]$Capture.SampleCount;CpuAverage=[double]$Capture.CpuAverage;CpuPeak=[double]$Capture.CpuPeak;MemoryLoadAverage=$Capture.MemoryLoadAverage;MemoryLoadPeak=$Capture.MemoryLoadPeak;VisibleProcessCount=[int]$Capture.VisibleProcessCount;TopProcesses=@();Source='Tweak ybx aggregate performance summary';Notes='Process-level names, PIDs, paths, and account details were excluded.'}
+}
+$script:OverlayConflictWorker={
+  $rules=@(@{Pattern='^(obs|obs64|streamlabs)$';Name='OBS / Streamlabs capture'},@{Pattern='^(discord)$';Name='Discord overlay'},@{Pattern='^(overwolf|overwolflauncher)$';Name='Overwolf overlay'},@{Pattern='^(gamebar|gamebarftserver|xboxgamebar)$';Name='Xbox Game Bar'},@{Pattern='^(nvcontainer|nvidia share|nvspcaps64)$';Name='NVIDIA overlay'},@{Pattern='^(rtss|rivatunerstatisticsserver)$';Name='RivaTuner overlay'},@{Pattern='^(medal|medalencoder)$';Name='Medal capture'},@{Pattern='^(steelseriesgg|steelseriesengine3)$';Name='SteelSeries capture / overlay'})
+  $running=@();foreach($process in @(Get-Process -ErrorAction SilentlyContinue)){try{$running+=@([string]$process.ProcessName)}catch{}finally{try{$process.Dispose()}catch{}}};$found=@()
+  foreach($rule in $rules){if(@($running | Where-Object {$_ -match $rule.Pattern}).Count){$found+=@([string]$rule.Name)}}
+  [pscustomobject]@{Found=@($found);CheckedAt=(Get-Date).ToUniversalTime().ToString('o');Note=$(if($found.Count -ge 2){'Several capture or overlay tools are open. This may create overlap; it does not prove a conflict.'}elseif($found.Count -eq 1){'One known capture or overlay tool was found. No conflict can be concluded from this alone.'}else{'No listed capture or overlay process was found in this check.'})}
+}
 $script:DriverRemoveWorker={param([string]$Json)$drivers=@($Json|ConvertFrom-Json);$removed=0;$failed=0;foreach($driver in $drivers){$null=& pnputil.exe /delete-driver ([string]$driver.PublishedName) 2>&1;if($LASTEXITCODE -eq 0){$removed++}else{$failed++}};[pscustomobject]@{Removed=$removed;Failed=$failed}}
 function Start-UiBackgroundTask {
   param([string]$Name,[scriptblock]$ScriptBlock,[object[]]$Arguments=@())
@@ -2188,6 +2475,8 @@ $script:BackgroundPollTimer.Add_Tick({
     if($failure -or -not $output.Count) {
       Set-ExecutionActivity $name -Complete -Result 'Failed:'
       if($name -eq 'temp-scan' -and $script:TempScanButton){$script:TempScanButton.Enabled=$true}
+      if($name -eq 'performance-capture' -and $script:PerformanceCaptureButton){$script:PerformanceCaptureButton.Enabled=$true;$script:PerformanceTabStatus.Text='Capture failed. Check the status message and try again.'}
+      if($name -eq 'performance-conflicts' -and $script:PerformanceConflictButton){$script:PerformanceConflictButton.Enabled=$true;$script:PerformanceTabStatus.Text='Overlay scan failed. Try again.'}
       if($name -eq 'apps'){$script:AppCountLabel.Text='App inventory could not be loaded.'}
       if($name -like 'package-*'){Add-ChangeHistory 'Package operation' 'Failed' $false $failure}
       elseif($name -in @('temp-clean','shader-clean','driver-remove','uninstall')){$actionLabel=switch($name){'temp-clean'{'Clean temporary files'}'shader-clean'{'Clear DirectX shader cache'}'driver-remove'{'Remove NVIDIA driver packages'}'uninstall'{'Uninstall selected apps'}};Add-ChangeHistory $actionLabel 'Failed' $false $failure}
@@ -2237,6 +2526,18 @@ $script:BackgroundPollTimer.Add_Tick({
       'catalog-updates' {
         if($payload.Error){$script:CatalogUpdatesScanned=$false;$updatesOnlyButton.Enabled=$false;Set-Status ('WinGet update scan failed: '+$payload.Error)}else{$script:CatalogUpdateIds=@{};foreach($id in @($payload.Ids)){$script:CatalogUpdateIds[[string]$id]=$true};$script:CatalogUpdatesScanned=$true;$updatesOnlyButton.Enabled=$true;$updatesOnlyButton.Text=('Updates only ({0})' -f $script:CatalogUpdateIds.Count);$script:CatalogUpdatesOnly=$true;Render-AppCatalog;Set-Status ('WinGet update scan finished. Available updates found for {0} catalog app(s).' -f $script:CatalogUpdateIds.Count)}
       }
+      'performance-capture' {
+        $script:PerformanceCaptureButton.Enabled=$true
+        if(-not (Test-PerformanceCapture $payload)){ $script:PerformanceTabStatus.Text='Capture returned incomplete measurements.';Set-Status 'Performance capture returned incomplete data; nothing was saved.';continue }
+        $script:PerformanceCaptures=@($script:PerformanceCaptures)+@($payload)
+        if($script:PerformanceCaptures.Count -gt 24){$script:PerformanceCaptures=@($script:PerformanceCaptures | Sort-Object {[datetime]$_.CapturedAt} -Descending | Select-Object -First 24)}
+        try {Save-PerformanceHistory $script:PerformanceCaptures;Update-PerformanceDisplay $payload;$script:PerformanceTabStatus.Text=('Captured {0} seconds for {1}. Local data only.' -f [Math]::Round([double]$payload.DurationSeconds),$payload.Profile);Set-Status ('Performance capture saved for '+$payload.Profile+'.')} catch {$script:PerformanceTabStatus.Text='Could not save the local capture.';Set-Status ('Performance capture finished, but saving failed: '+$_.Exception.Message)}
+      }
+      'performance-conflicts' {
+        $script:PerformanceConflictButton.Enabled=$true;$script:PerformanceConflictLabel.Text=[string]$payload.Note
+        if(@($payload.Found).Count){$script:PerformanceConflictLabel.Text+=(' Detected: '+(@($payload.Found) -join ', ')+'.')}
+        $script:PerformanceTabStatus.Text='Overlay check complete. Nothing was closed or changed.';Set-Status 'Overlay scan finished. It reports possible overlap only; it does not prove a conflict.'
+      }
     }
     if($name -like 'package-*'){
       $result='Completed';if([int]$payload.Failed -gt 0){$result='Completed with failures'}
@@ -2251,6 +2552,7 @@ $script:BackgroundPollTimer.Add_Tick({
 })
 $script:Form.Add_FormClosed({
   if($script:BackgroundPollTimer){$script:BackgroundPollTimer.Stop();$script:BackgroundPollTimer.Dispose()}
+  if($script:SafetyFuseTimer){$script:SafetyFuseTimer.Stop();$script:SafetyFuseTimer.Dispose()}
   if($script:CatalogRenderTimer){$script:CatalogRenderTimer.Stop();$script:CatalogRenderTimer.Dispose()}
   if($script:AppSearchTimer){$script:AppSearchTimer.Stop();$script:AppSearchTimer.Dispose()}
   if($script:StartupSearchTimer){$script:StartupSearchTimer.Stop();$script:StartupSearchTimer.Dispose()}
@@ -2538,4 +2840,5 @@ Set-Status 'Loading device and app information in the background...'
 Refresh-AppList
 Refresh-StartupList
 Update-Dashboard
+Recover-PendingSafetyFuse
 [void]$script:Form.ShowDialog()

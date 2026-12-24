@@ -10,7 +10,7 @@ The System page groups its controls into evenly sized rows for Windows preferenc
 
 ## Latest update
 
-This update adds the one-button Gaming and privacy setup in Tweaks, plus a one-action Brave cleanup option for Brave Leo AI Chat and Brave News with saved values that can be restored. The Startup page can quickly select Adobe or Logitech Download Assistant entries for review and optional disabling. Copilot apps remain available in Install under **MS AI**; the separate Windows AI page has been removed. System settings include graphics, background apps, cross-device Resume, activity history, and notifications. Maintenance links to Windows Storage settings. The execution area, local history, cleanup preview, favorites, installed-app filtering, and WinGet update scan remain available.
+Version **1.0.53** adds Performance Lab for local session sampling, same-profile comparisons, background-process review, RAM-growth observations, and possible overlay overlap checks. A 60-second safety fuse now offers **Keep** or **Undo** after a selected tweak batch; closing the app reverts the trial, and an unfinished trial is offered for recovery the next time the app starts. Aggregate summaries can be exported or manually imported for comparison. Copilot apps remain available in Install under **MS AI**; the separate Windows AI page remains removed. Existing one-button Gaming and privacy setup, Brave cleanup, and startup controls remain available.
 
 ## Screenshots
 
@@ -85,6 +85,23 @@ Choose **WinGet** or **Chocolatey**, then install, upgrade, uninstall the select
 ### Overview
 
 Shows Windows edition/version, processor, graphics adapter, memory, free space on the Windows drive, detected installed-app count, and enabled current-user startup count. **Refresh dashboard** rereads the information.
+
+### Performance Lab
+
+Choose a session label such as **Gaming** or **Gaming + voice chat**, run the same workload, and click **Capture 15-second session**. Profiles are labels for comparisons only; they do not change Windows settings. The capture runs in the background so the main window stays responsive.
+
+- **Bottleneck radar** looks for sustained CPU or Windows memory pressure during the captured interval. It reports clues and a suggested next check, not a guaranteed diagnosis or speed-up.
+- **Background map** lists processes that were among the highest in CPU time or working-set memory during the sample. Working set can include shared pages and is not the same as unique physical RAM.
+- **RAM growth watch** calls out a process whose working set grew by at least 100 MB during that short interval. A rise alone does not establish a memory leak.
+- **Drift watch** compares CPU and available system memory-load measurements with the most recent saved capture carrying the same profile label. Use the same workload and conditions for a meaningful comparison.
+- **Scan overlays** checks process names for known capture or overlay tools. It reports possible overlap only; it does not close processes and cannot prove that a conflict caused a crash.
+- **Export private summary** saves aggregate CPU and memory-load fields without process names, PIDs, paths, or account details. **Compare shared summary** imports such a JSON file locally. Nothing is uploaded or sent automatically.
+
+Captures are kept on this PC in `%LOCALAPPDATA%\Tweak-ybx\performance-sessions.json`, with at most 24 recent captures. The capture uses accessible process CPU-time deltas and normalizes them by logical processor count. Windows memory-load data may be unavailable. This page does not measure GPU use, disk latency, FPS, frame time, temperatures, or input delay. A missing measurement is shown as unavailable rather than guessed.
+
+### Tweak safety fuse
+
+After **Apply selected tweaks** succeeds, the app starts a 60-second review period. Click **Keep** to leave the applied values in place, or **Undo now** to restore the exact registry and power-plan values captured immediately before that batch. Closing Tweak ybx during the review also tries to restore those values. If the app exits unexpectedly, the next launch offers to recover the saved pre-trial values. This fuse covers selected Tweaks batches; other app actions keep their own confirmation and restore behavior.
 
 ### Tweaks
 
