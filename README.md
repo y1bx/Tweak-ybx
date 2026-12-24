@@ -1,87 +1,116 @@
-# Tweak ybx
+<div align="center">
+  <img src="assets/ybx-logo.png" width="104" alt="Tweak ybx logo">
+  <h1>Tweak ybx</h1>
+  <p><strong>Windows controls, game profiles, and diagnostics in one practical toolkit.</strong></p>
+  <p>Review what a change does, apply only what you choose, and use the available restore options when you want to go back.</p>
 
-A Windows utility for reviewing selected settings and managing apps, startup items, maintenance, and game sessions.
+  <p>
+    <img src="https://img.shields.io/badge/Windows-Utility-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows utility">
+    <img src="https://img.shields.io/badge/PowerShell-5.1%2B-5391FE?style=for-the-badge&logo=powershell&logoColor=white" alt="PowerShell 5.1 or later">
+    <img src="https://img.shields.io/badge/Version-1.0.59-2F81F7?style=for-the-badge" alt="Version 1.0.59">
+    <img src="https://img.shields.io/badge/License-MIT-44CC11?style=for-the-badge" alt="MIT License">
+  </p>
 
-> **Before using an action:** Read its confirmation. Some actions need Administrator approval. Restore options cover only the settings described; they cannot recover deleted files or uninstalled apps. Results vary by PC.
+  <p>
+    <a href="https://github.com/y1bx/Tweak-ybx/archive/refs/heads/main.zip"><strong>⬇ Download the latest ZIP</strong></a>
+    &nbsp; · &nbsp;
+    <a href="#screenshots">View screenshots</a>
+    &nbsp; · &nbsp;
+    <a href="https://github.com/y1bx/Tweak-ybx/issues">Report a problem</a>
+  </p>
+</div>
 
-## App screenshots
+---
 
-The screenshots are grouped in one gallery. Click any image to view it larger.
+## What it does
 
-<table>
-  <tr>
-    <td align="center"><a href="docs/images/overview.png"><img src="docs/images/overview.png" width="300" alt="Overview page"></a><br>Overview</td>
-    <td align="center"><a href="docs/images/game-governor-profile.png"><img src="docs/images/game-governor-profile.png" width="300" alt="Game Governor profile"></a><br>Game Governor — profile</td>
-    <td align="center"><a href="docs/images/game-governor-session.png"><img src="docs/images/game-governor-session.png" width="300" alt="Game Governor session and Crash Detective"></a><br>Game Governor — session</td>
-  </tr>
-  <tr>
-    <td align="center"><a href="docs/images/performance.png"><img src="docs/images/performance.png" width="300" alt="Performance Lab"></a><br>Performance Lab</td>
-    <td align="center"><a href="docs/images/install.png"><img src="docs/images/install.png" width="300" alt="Install page"></a><br>Install</td>
-    <td align="center"><a href="docs/images/tweaks.png"><img src="docs/images/tweaks.png" width="300" alt="Tweaks page"></a><br>Tweaks</td>
-  </tr>
-  <tr>
-    <td align="center"><a href="docs/images/tweaks-lower.png"><img src="docs/images/tweaks-lower.png" width="300" alt="More Tweaks options"></a><br>More Tweaks options</td>
-    <td align="center"><a href="docs/images/apps.png"><img src="docs/images/apps.png" width="300" alt="Apps page"></a><br>Apps</td>
-    <td align="center"><a href="docs/images/startup.png"><img src="docs/images/startup.png" width="300" alt="Startup page"></a><br>Startup</td>
-  </tr>
-  <tr>
-    <td align="center"><a href="docs/images/system.png"><img src="docs/images/system.png" width="300" alt="System page"></a><br>System</td>
-    <td align="center"><a href="docs/images/tools.png"><img src="docs/images/tools.png" width="300" alt="Tools page"></a><br>Tools</td>
-    <td align="center"><a href="docs/images/gpu-drivers.png"><img src="docs/images/gpu-drivers.png" width="300" alt="GPU Drivers page"></a><br>GPU Drivers</td>
-  </tr>
-  <tr>
-    <td align="center"><a href="docs/images/maintenance.png"><img src="docs/images/maintenance.png" width="300" alt="Maintenance page"></a><br>Maintenance</td>
-    <td align="center"><a href="docs/images/recovery.png"><img src="docs/images/recovery.png" width="300" alt="Recovery page"></a><br>Recovery</td>
-    <td align="center"><a href="docs/images/history.png"><img src="docs/images/history.png" width="300" alt="History page"></a><br>History</td>
-  </tr>
-</table>
+Tweak ybx brings common Windows maintenance and game-session tools together in a clear interface. It explains selected actions before applying them and keeps relevant restore controls close by.
 
-## Start the app
+| ✨ Feature | What you can do |
+| --- | --- |
+| 🎮 **YBX Game Governor** | Save a profile for a game and manage its selected graphics preference, power plan, priority, and chosen background apps for that session. |
+| 🧭 **Crash Detective** | Review local game-session reports, exit codes when available, CPU and memory peaks, and nearby Windows warnings. |
+| 📊 **Performance Lab** | Capture short CPU and memory samples, compare sessions, and spot busy background processes. |
+| 🛠️ **Windows tweaks** | Review descriptions, choose a preset or individual settings, and get a 60-second Keep/Undo review after supported changes. |
+| 📦 **Apps and startup** | Search the app catalog, manage supported installed apps, and review current-user startup entries. |
+| 🧹 **Maintenance and recovery** | Review selected cleanup targets and restore settings tracked by the app. |
 
-### Quick launch
+> **Performance varies by PC.** No setting guarantees higher FPS or fixes every crash. Check each confirmation before applying an action. Some features require Administrator approval; Windows policies, permissions, hardware, or app behavior can limit what applies.
 
-Open PowerShell and run:
+## Download and launch
+
+### Download the latest ZIP
+
+1. Download the **[latest ZIP](https://github.com/y1bx/Tweak-ybx/archive/refs/heads/main.zip)**.
+2. Extract it to a folder.
+3. Run `Run-Tweak-ybx.bat` from the extracted folder.
+4. Approve an Administrator prompt only when you choose an action that needs it.
+
+### Quick launch with PowerShell
+
+Review the [launcher source](Launch-Tweak-ybx.ps1), then open PowerShell and run:
 
 ```powershell
 irm https://raw.githubusercontent.com/y1bx/Tweak-ybx/main/Launch-Tweak-ybx.ps1 | iex
 ```
 
-This downloads the launcher and app files from this repository. The app asks before requesting Administrator access. You can review [the PowerShell source](PC-Tweak-Assistant.ps1) first.
+The launcher downloads the current app files and asks before requesting Administrator access.
 
-### Download ZIP
+## Screenshots
 
-Choose **Code → Download ZIP**, extract the folder, then run `Run-Tweak-ybx.bat`. Do not run the script from inside the ZIP preview.
+Click any screenshot to open it at full size.
 
-## Main features
+<table>
+  <tr>
+    <td align="center"><a href="docs/images/overview.png"><img src="docs/images/overview.png" width="300" alt="Tweak ybx overview dashboard"></a><br><strong>Overview</strong></td>
+    <td align="center"><a href="docs/images/game-governor-profile.png"><img src="docs/images/game-governor-profile.png" width="300" alt="Game Governor game profile"></a><br><strong>Game Governor</strong></td>
+    <td align="center"><a href="docs/images/game-governor-session.png"><img src="docs/images/game-governor-session.png" width="300" alt="Game session and Crash Detective report"></a><br><strong>Game session</strong></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="docs/images/performance.png"><img src="docs/images/performance.png" width="300" alt="Performance Lab session comparison"></a><br><strong>Performance Lab</strong></td>
+    <td align="center"><a href="docs/images/install.png"><img src="docs/images/install.png" width="300" alt="Install app catalog"></a><br><strong>Install</strong></td>
+    <td align="center"><a href="docs/images/tweaks.png"><img src="docs/images/tweaks.png" width="300" alt="Windows tweaks and descriptions"></a><br><strong>Tweaks</strong></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="docs/images/tweaks-lower.png"><img src="docs/images/tweaks-lower.png" width="300" alt="Additional tweak controls"></a><br><strong>More tweaks</strong></td>
+    <td align="center"><a href="docs/images/apps.png"><img src="docs/images/apps.png" width="300" alt="Installed apps management"></a><br><strong>Apps</strong></td>
+    <td align="center"><a href="docs/images/startup.png"><img src="docs/images/startup.png" width="300" alt="Startup item management"></a><br><strong>Startup</strong></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="docs/images/system.png"><img src="docs/images/system.png" width="300" alt="Windows system shortcuts"></a><br><strong>System</strong></td>
+    <td align="center"><a href="docs/images/tools.png"><img src="docs/images/tools.png" width="300" alt="Optional Windows tools"></a><br><strong>Tools</strong></td>
+    <td align="center"><a href="docs/images/gpu-drivers.png"><img src="docs/images/gpu-drivers.png" width="300" alt="NVIDIA driver package review"></a><br><strong>GPU Drivers</strong></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="docs/images/maintenance.png"><img src="docs/images/maintenance.png" width="300" alt="Maintenance controls"></a><br><strong>Maintenance</strong></td>
+    <td align="center"><a href="docs/images/recovery.png"><img src="docs/images/recovery.png" width="300" alt="Recovery options"></a><br><strong>Recovery</strong></td>
+    <td align="center"><a href="docs/images/history.png"><img src="docs/images/history.png" width="300" alt="Local change history"></a><br><strong>History</strong></td>
+  </tr>
+</table>
 
-- **Tweaks:** Review Windows preferences, choose a preset, and apply selected changes with a 60-second Keep/Undo review.
-- **Gaming and privacy setup:** Apply five selected gaming and privacy settings together, then restore their saved values.
-- **YBX Game Governor:** Save a profile per game. Temporarily manage that game's graphics preference, power plan, priority, and only the background apps you select. The app records the prior values and tries to restore them when the game closes.
-- **Crash Detective:** Keeps local game-session reports with an exit code when available, system-wide CPU/RAM peaks, and nearby Windows crash, display-driver, or resource warnings. These are clues, not a guaranteed diagnosis. Reports are not uploaded automatically.
-- **Performance Lab:** Capture short CPU and memory samples, compare sessions, and review busy background processes. It does not measure FPS, GPU load, temperatures, or frame times.
-- **Apps and Install:** Search the app catalog, manage selected installed apps, and use WinGet or Chocolatey for package actions.
-- **Startup, Maintenance, Recovery:** Review current-user startup entries, inspect selected cleanup targets, and restore tracked settings.
-- **Other pages:** Shortcuts to Windows controls, optional publisher tools, older NVIDIA driver packages, and local change history.
+## What changed in v1.0.59
 
-## Latest update — v1.0.59
+- Added **Crash Detective** game-exit reports with nearby Windows events and CPU/memory summaries.
+- Expanded **Game Governor** with per-game graphics and power preferences, temporary process controls, and recovery when a session ends or the app restarts.
+- Added **Performance Lab** CPU/memory captures, same-profile comparisons, background-process checks, and private summary export.
+- Added a timed Keep/Undo review for selected tweaks, plus one-button gaming/privacy and Brave AI/News controls with restore options.
+- Improved scrolling and release-note layout, and fixed startup under Windows PowerShell 5.1.
 
-- Added Crash Detective reports to Game Governor.
-- Added local CPU and memory pressure summaries for managed game sessions.
-- Improved multi-report history so previous sessions remain visible.
+Read the [full changelog](CHANGELOG.md) for the grouped update notes.
 
-## Important limits
+## Privacy and limits
 
-- No tweak guarantees faster performance; test changes with the same workload and restore them if they cause problems.
-- CPU and memory percentages are whole-system readings. A missing Windows event does not rule out a game kick or an issue logged only by the game.
-- Windows policies, hardware limits, or app permissions can prevent a selected action from applying. The app reports actions it cannot complete.
+- Game-session reports and Performance Lab captures stay local; they are not uploaded automatically.
+- Performance Lab samples CPU and Windows memory load. It does not measure FPS, GPU load, temperatures, disk latency, or frame times.
+- Cleanup and uninstall actions can remove data or applications. Review each confirmation; restore options do not recover deleted files or uninstalled apps.
 - Tweak ybx does not disable security software or remove Windows protection.
 
-## Troubleshooting
+## Help and contributions
 
-- **The app does not open:** Extract the ZIP first and run `Run-Tweak-ybx.bat` from the extracted folder.
-- **An action needs permission:** Approve the Windows prompt only if you selected that action and agree with its explanation.
-- **An option is unavailable:** Check the message shown by the app; availability depends on Windows version, hardware, and permissions.
+- Found a bug? Open an **[issue](https://github.com/y1bx/Tweak-ybx/issues)** with the app version and the exact message you saw. Remove personal information from screenshots and logs first.
+- Want to contribute? Read [CONTRIBUTING.md](CONTRIBUTING.md).
+- Security issue? Follow [SECURITY.md](SECURITY.md) and avoid posting sensitive details publicly.
 
 ## License
 
-See [LICENSE](LICENSE).
+Released under the [MIT License](LICENSE).

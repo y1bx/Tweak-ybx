@@ -1,0 +1,52 @@
+name: Bug report
+description: Report a reproducible Tweak ybx problem.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Please remove usernames, device identifiers, and other private information from screenshots or logs before posting.
+
+  - type: input
+    id: app-version
+    attributes:
+      label: Tweak ybx version
+      description: Find the version in the app header.
+      placeholder: 1.0.59
+    validations:
+      required: true
+
+  - type: input
+    id: windows-version
+    attributes:
+      label: Windows version
+      description: Include the edition and version if you know them.
+      placeholder: Windows 11 Pro
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the page and action, then what happened.
+      placeholder: |
+        1. Open ...
+        2. Select ...
+        3. Click ...
+        4. The app shows ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: error
+    attributes:
+      label: Error message or screenshot
+      description: Paste the exact error text or attach a screenshot with personal information removed.
+      render: text
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+      description: What did you expect the selected action to do?

@@ -1,31 +1,23 @@
-# Publishing to GitHub
+# Release checklist
 
-The repository folder is ready. The screenshots are stored in `docs/images/` and referenced by `README.md`. The Startup screenshot has its local command paths hidden.
+Use this checklist when publishing a Tweak ybx update.
 
-## Create the GitHub repository
+## Repository description and topics
 
-1. Sign in to GitHub and open **New repository**.
-2. Name it `tweak-ybx` and choose **Public** if you want anyone to be able to view and download it.
-3. Do not initialize the repository with a README, `.gitignore`, or license; those files are already included here.
-4. Copy the HTTPS URL GitHub shows, for example `https://github.com/USERNAME/tweak-ybx.git`.
+Suggested description for GitHub's **About** panel:
 
-## Push this folder
+> PowerShell toolkit for Windows tweaks, game profiles, app management, and local diagnostics.
 
-Open PowerShell in this folder and run these commands, replacing `USERNAME` with the GitHub account name and using the URL from GitHub:
+Suggested topics:
 
-```powershell
-git init -b main
-git add .
-git commit -m "Initial release of Tweak ybx"
-git remote add origin https://github.com/USERNAME/tweak-ybx.git
-git push -u origin main
-```
+`windows` · `powershell` · `windows-tweaks` · `pc-optimization` · `game-performance` · `gaming-utility` · `system-utility`
 
-Git may ask you to authenticate through its credential manager or browser. Never paste a password or personal access token into an issue, chat, or source file.
+## App release
 
-## Create a release ZIP
+1. Update `$script:AppVersion` and `$script:ReleaseHighlights` near the top of `PC-Tweak-Assistant.ps1`.
+2. Update the version and summary in `README.md` and `CHANGELOG.md`.
+3. Package the runnable files with one top-level `Tweak-ybx-v<version>` folder. Include `assets/` and `docs/images/` once; exclude `.git/`, temporary build files, and nested copies of `output/`.
+4. Create a GitHub Release using the matching tag, for example `v1.0.59`, and attach `Tweak-ybx-v1.0.59.zip`.
+5. Confirm the asset downloads and that `Run-Tweak-ybx.bat` is present after extraction.
 
-After pushing, open **Releases → Draft a new release**, use a tag matching `$script:AppVersion` (currently `v1.0.59`), attach the ZIP package from this project's `output` folder, and publish the release. A release makes the downloadable ZIP easy to find; the repository's **Code → Download ZIP** also works.
-
-Before publishing each app update, increment `$script:AppVersion` and replace `$script:ReleaseHighlights` near the top of `PC-Tweak-Assistant.ps1` with a few short, user-facing changes. Use the same version for the GitHub release tag.
-
+The repository's **Code → Download ZIP** remains available for the current source tree.
