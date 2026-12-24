@@ -7,12 +7,12 @@
   <p>
     <img src="https://img.shields.io/badge/Windows-Utility-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows utility">
     <img src="https://img.shields.io/badge/PowerShell-5.1%2B-5391FE?style=for-the-badge&logo=powershell&logoColor=white" alt="PowerShell 5.1 or later">
-    <img src="https://img.shields.io/badge/Version-1.0.59-2F81F7?style=for-the-badge" alt="Version 1.0.59">
+    <img src="https://img.shields.io/github/v/release/y1bx/Tweak-ybx?display_name=tag&style=for-the-badge&color=2F81F7" alt="Latest release">
     <img src="https://img.shields.io/badge/License-MIT-44CC11?style=for-the-badge" alt="MIT License">
   </p>
 
   <p>
-    <a href="https://github.com/y1bx/Tweak-ybx/archive/refs/heads/main.zip"><strong>⬇ Download the latest ZIP</strong></a>
+    <a href="https://github.com/y1bx/Tweak-ybx/releases/latest"><strong>⬇ Download the latest release</strong></a>
     &nbsp; · &nbsp;
     <a href="#screenshots">View screenshots</a>
     &nbsp; · &nbsp;
@@ -39,9 +39,9 @@ Tweak ybx brings common Windows maintenance and game-session tools together in a
 
 ## Download and launch
 
-### Download the latest ZIP
+### Download the latest release
 
-1. Download the **[latest ZIP](https://github.com/y1bx/Tweak-ybx/archive/refs/heads/main.zip)**.
+1. Open **[the latest release](https://github.com/y1bx/Tweak-ybx/releases/latest)** and download its ZIP asset.
 2. Extract it to a folder.
 3. Run `Run-Tweak-ybx.bat` from the extracted folder.
 4. Approve an Administrator prompt only when you choose an action that needs it.
