@@ -10,7 +10,7 @@ The System page groups its controls into evenly sized rows for Windows preferenc
 
 ## Latest update
 
-Version **1.0.53** adds Performance Lab for local session sampling, same-profile comparisons, background-process review, RAM-growth observations, and possible overlay overlap checks. A 60-second safety fuse now offers **Keep** or **Undo** after a selected tweak batch; closing the app reverts the trial, and an unfinished trial is offered for recovery the next time the app starts. Aggregate summaries can be exported or manually imported for comparison. Copilot apps remain available in Install under **MS AI**; the separate Windows AI page remains removed. Existing one-button Gaming and privacy setup, Brave cleanup, and startup controls remain available.
+Version **1.0.58** adds **YBX Game Governor**, which saves per-game profiles and applies reversible graphics, power, game-priority, and selected background-app rules. It can wait for sustained CPU or memory pressure before applying background limits and runs a separate hidden monitor to restore the session when the game exits. The Performance page now uses a shorter name. Version **1.0.57** draws custom scrollbars with an app-colored track and darker thumb. Version **1.0.56** tested Windows dark scrollbar theming. Version **1.0.55** enlarges the What's new window to fit the available screen and adds scrolling so every update stays readable. Version **1.0.54** fixes startup in Windows PowerShell 5.1. Version **1.0.53** added local CPU and memory sampling, same-profile comparisons, background-process review, RAM-growth observations, and overlay checks. A 60-second safety fuse offers **Keep** or **Undo** after a selected tweak batch. Aggregate summaries can be exported or manually imported for comparison. Copilot apps remain available in Install under **MS AI**; the separate Windows AI page remains removed. Existing one-button Gaming and privacy setup, Brave cleanup, and startup controls remain available.
 
 ## Screenshots
 
@@ -86,7 +86,21 @@ Choose **WinGet** or **Chocolatey**, then install, upgrade, uninstall the select
 
 Shows Windows edition/version, processor, graphics adapter, memory, free space on the Windows drive, detected installed-app count, and enabled current-user startup count. **Refresh dashboard** rereads the information.
 
-### Performance Lab
+### YBX Game Governor
+
+Choose the game's executable, refresh the running-app list, and check only the background apps you want to manage. Save a local profile or click **Launch with profile** to save it and start the game. The app records the settings it can read before making changes.
+
+- **Graphics preference** saves Windows' per-app choice for Windows decides, power saving, or high performance. The choice may have no effect on a PC with only one graphics adapter.
+- **Temporary power plan** selects an existing power plan for the game and restores the previous active plan at the end. **Use plan only while plugged in** switches back to the old plan when a laptop goes onto battery.
+- **Raise game priority one step** uses Above Normal, never Realtime.
+- **Lower selected app priority**, **EcoQoS**, and **Lower selected app memory priority** apply only to checked, non-Windows user apps. **Optional CPU cap per app** uses a Windows job limit for each checked process. Caps can slow those apps, and some apps or nested job restrictions may reject a change.
+- **Wait for CPU >70% or RAM >85%** is on by default. The background rules wait for three consecutive two-second readings above either pressure threshold, then restore their saved values after four readings with CPU at or below 50% and memory at or below 75%. This is whole-system pressure, not a diagnosis of the game or a thermal sensor reading.
+- A hidden monitor watches for the chosen game's process to exit and restores saved process, GPU-preference, and power-plan values, even if the main Tweak ybx window closes. If the monitor cannot start or exits early, the app reports that and watches while it remains open. On the next app launch, an ended game's saved session is restored; a still-running game resumes monitoring.
+- **Restore session now** ends the temporary profile early. The tool does not force-close selected apps, change Windows services, or promise better FPS.
+
+Profiles and active-session recovery data stay on this PC under `%LOCALAPPDATA%\Tweak-ybx\game-profiles.json` and `active-game-session.json`. Choose the actual game executable when possible; a launcher that exits before starting the game cannot represent the full play session. Hardware and process restrictions can prevent an individual option from applying; those options are reported as unavailable instead of being treated as successful.
+
+### Performance
 
 Choose a session label such as **Gaming** or **Gaming + voice chat**, run the same workload, and click **Capture 15-second session**. Profiles are labels for comparisons only; they do not change Windows settings. The capture runs in the background so the main window stays responsive.
 

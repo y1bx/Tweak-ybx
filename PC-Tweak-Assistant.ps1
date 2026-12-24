@@ -1,14 +1,23 @@
-﻿param([string]$ApplyOnStart, [switch]$RestoreOnStart, [switch]$RestoreGamingSetupOnStart, [switch]$CreatePointOnStart, [string]$ApplyMpo, [switch]$EnableUltimatePlan, [switch]$RemoveUltimatePlan, [switch]$AdminApproved)
+param([string]$ApplyOnStart, [switch]$RestoreOnStart, [switch]$RestoreGamingSetupOnStart, [switch]$CreatePointOnStart, [string]$ApplyMpo, [switch]$EnableUltimatePlan, [switch]$RemoveUltimatePlan, [switch]$AdminApproved, [switch]$MonitorGameSession)
 
 $ErrorActionPreference = 'Stop'
 # Update these values for each published app release.
-$script:AppVersion = '1.0.53'
+$script:AppVersion = '1.0.58'
 $script:ReleaseHighlights = @(
-  'Performance Lab with measured session comparisons',
-  'Local bottleneck, background, and overlay checks',
+  'Game Governor with per-game reversible resource profiles',
+  'Per-process CPU caps, EcoQoS, and memory-priority controls',
+  'Automatic recovery when a managed game closes or the app restarts',
+  'Per-game GPU and temporary power-plan preferences',
+  'Clearer Performance page with responsive sections',
+  'Custom dark scrollbars match the app colors',
+  'Release notes fit the screen and scroll to show every item',
+  'Fixed startup in Windows PowerShell 5.1',
+  'Performance Lab with measured CPU and memory sessions',
+  'Same-profile comparisons and background-process checks',
+  'RAM growth observation and overlay process scan',
   'Timed safety fuse for testing selected tweaks',
   'Private benchmark export and comparison',
-  'Gaming and privacy setup',
+  'One-button gaming and privacy setup',
   'Brave AI and News controls with restore',
   'Startup controls for Adobe and Logitech'
 )
@@ -33,6 +42,7 @@ if(-not $isAdministrator) {
     $adminArguments=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"{0}"' -f $PSCommandPath))
     if($PSBoundParameters.ContainsKey('ApplyOnStart')) { $adminArguments+=@('-ApplyOnStart',('"{0}"' -f $ApplyOnStart.Replace('"','\"'))) }
     if($PSBoundParameters.ContainsKey('ApplyMpo')) { $adminArguments+=@('-ApplyMpo',$ApplyMpo) }
+    if($MonitorGameSession) { $adminArguments+='-MonitorGameSession' }
     if($RestoreOnStart) { $adminArguments+='-RestoreOnStart' }
     if($RestoreGamingSetupOnStart) { $adminArguments+='-RestoreGamingSetupOnStart' }
     if($CreatePointOnStart) { $adminArguments+='-CreatePointOnStart' }
@@ -52,6 +62,8 @@ $script:StartupBackupFile = Join-Path $script:StateDir 'disabled-startup.json'
 $script:FavoriteAppsFile = Join-Path $script:StateDir 'favorite-apps.json'
 $script:ChangeHistoryFile = Join-Path $script:StateDir 'change-history.json'
 $script:PerformanceHistoryFile = Join-Path $script:StateDir 'performance-sessions.json'
+$script:GameProfilesFile = Join-Path $script:StateDir 'game-profiles.json'
+$script:GameSessionFile = Join-Path $script:StateDir 'active-game-session.json'
 $script:SafetyFuseFile = Join-Path $script:StateDir 'pending-tweak-trial.json'
 $script:Items = @(
   @{Key='Transparency'; Name='Disable transparency'; Description='Turns off transparent surfaces in Windows. Small visual change with little impact.'},
@@ -190,9 +202,439 @@ $script:BraveFeatureValues=@(
   @{Path='HKCU:\Software\Policies\BraveSoftware\Brave';Name='BraveNewsDisabled';Value=1;Kind='DWord'}
 )
 
+function Save-GameSessionState($State) {
+  New-Item -ItemType Directory -Path $script:StateDir -Force | Out-Null
+  $temporaryPath=$script:GameSessionFile+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+  try {ConvertTo-Json -InputObject $State -Depth 10 | Set-Content -LiteralPath $temporaryPath -Encoding UTF8;Move-Item -LiteralPath $temporaryPath -Destination $script:GameSessionFile -Force -ErrorAction Stop}
+  finally {if(Test-Path -LiteralPath $temporaryPath){Remove-Item -LiteralPath $temporaryPath -Force -ErrorAction SilentlyContinue}}
+}
+function Get-GamePowerPlans {
+  $plans=@();$output=& powercfg.exe /list 2>$null
+  foreach($line in @($output)) {
+    if([string]$line -match '(?i)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s+\(([^\)]+)\)'){$plans+=@([pscustomobject]@{Guid=$matches[1];Name=$matches[2].Trim()})}
+  }
+  return @($plans)
+}
+function Get-ActiveGamePowerGuid {
+  $output=& powercfg.exe /getactivescheme 2>$null
+  foreach($line in @($output)){if([string]$line -match '(?i)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'){return $matches[1]}}
+  return ''
+}
+function Set-GamePowerGuid([string]$Guid) {
+  if(-not $Guid -or $Guid -notmatch '^[0-9a-fA-F-]{36}$'){return $false}
+  $process=Start-Process -FilePath 'powercfg.exe' -ArgumentList @('/setactive',$Guid) -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop
+  return ($process.ExitCode -eq 0)
+}
+function Get-GameProcessIdentity([int]$ProcessId) {
+  try {$process=Get-Process -Id $ProcessId -ErrorAction Stop;$ticks=[long]$process.StartTime.ToUniversalTime().Ticks;return [pscustomobject]@{Process=$process;ProcessId=$ProcessId;Name=[string]$process.ProcessName;StartTicks=$ticks}} catch {return $null}
+}
+function Test-GameProcessIdentity($Identity) {
+  if(-not $Identity -or [int]$Identity.ProcessId -le 0){return $false}
+  $current=Get-GameProcessIdentity ([int]$Identity.ProcessId)
+  return ($current -and [long]$current.StartTicks -eq [long]$Identity.StartTicks)
+}
+function New-GameProcessSnapshot($Identity,[string]$Role) {
+  if(-not (Test-GameProcessIdentity $Identity)){return $null}
+  $access=[TweakYbx.NativeGame]::PROCESS_QUERY_LIMITED_INFORMATION -bor [TweakYbx.NativeGame]::PROCESS_SET_INFORMATION -bor [TweakYbx.NativeGame]::PROCESS_SET_QUOTA
+  $handle=[TweakYbx.NativeGame]::OpenProcess($access,$false,[uint32]$Identity.ProcessId)
+  if($handle -eq [IntPtr]::Zero){return $null}
+  try {
+    $priority=[uint32][TweakYbx.NativeGame]::GetPriorityClass($handle)
+    if($priority -eq 0){return $null}
+    $power=New-Object TweakYbx.ProcessPowerThrottle;$power.Version=1;$powerOk=[TweakYbx.NativeGame]::GetProcessInformation($handle,[TweakYbx.NativeGame]::PROCESS_POWER_THROTTLING,[ref]$power,[uint32][System.Runtime.InteropServices.Marshal]::SizeOf([type][TweakYbx.ProcessPowerThrottle]))
+    $memory=New-Object TweakYbx.MemoryPriority;$memory.Value=5;$memoryOk=[TweakYbx.NativeGame]::GetProcessInformation($handle,[TweakYbx.NativeGame]::PROCESS_MEMORY_PRIORITY,[ref]$memory,[uint32][System.Runtime.InteropServices.Marshal]::SizeOf([type][TweakYbx.MemoryPriority]))
+    return [pscustomobject]@{ProcessId=[int]$Identity.ProcessId;Name=[string]$Identity.Name;StartTicks=[long]$Identity.StartTicks;Role=$Role;PriorityClass=$priority;PowerAvailable=[bool]$powerOk;PowerVersion=[uint32]$power.Version;PowerControlMask=[uint32]$power.ControlMask;PowerStateMask=[uint32]$power.StateMask;MemoryAvailable=[bool]$memoryOk;MemoryPriority=[uint32]$memory.Value;JobName='';JobPercent=0}
+  } finally {[void][TweakYbx.NativeGame]::CloseHandle($handle)}
+}
+function Set-GameProcessProfile($Record,[switch]$Game,[bool]$LowerPriority,[bool]$EcoQoS,[bool]$ProtectMemory,[int]$CpuLimitPercent) {
+  $result=@{Applied=@();Issues=@()}
+  if(-not (Test-GameProcessIdentity $Record)){return $result}
+  $access=[TweakYbx.NativeGame]::PROCESS_QUERY_LIMITED_INFORMATION -bor [TweakYbx.NativeGame]::PROCESS_SET_INFORMATION -bor [TweakYbx.NativeGame]::PROCESS_SET_QUOTA
+  if($CpuLimitPercent -gt 0){$access=$access -bor [TweakYbx.NativeGame]::PROCESS_TERMINATE}
+  $handle=[TweakYbx.NativeGame]::OpenProcess($access,$false,[uint32]$Record.ProcessId)
+  if($handle -eq [IntPtr]::Zero){$result.Issues+=@($Record.Name+': Windows did not allow access');return $result}
+  try {
+    if($Game -or $LowerPriority) {
+      $targetPriority=[uint32]0x8000;if(-not $Game){$targetPriority=[uint32]0x4000}
+      if([TweakYbx.NativeGame]::SetPriorityClass($handle,$targetPriority)){$result.Applied+=@('priority')}else{$result.Issues+=@($Record.Name+': priority unchanged')}
+    }
+    if($EcoQoS -and $Record.PowerAvailable) {
+      $power=New-Object TweakYbx.ProcessPowerThrottle;$power.Version=1;$power.ControlMask=([uint32]$Record.PowerControlMask -bor [uint32]1);$power.StateMask=([uint32]$Record.PowerStateMask -bor [uint32]1)
+      if([TweakYbx.NativeGame]::SetProcessInformation($handle,[TweakYbx.NativeGame]::PROCESS_POWER_THROTTLING,[ref]$power,[uint32][System.Runtime.InteropServices.Marshal]::SizeOf([type][TweakYbx.ProcessPowerThrottle]))){$result.Applied+=@('EcoQoS')}else{$result.Issues+=@($Record.Name+': EcoQoS is unavailable for this process')}
+    }
+    if($ProtectMemory -and $Record.MemoryAvailable) {
+      $memory=New-Object TweakYbx.MemoryPriority;$memory.Value=2
+      if([TweakYbx.NativeGame]::SetProcessInformation($handle,[TweakYbx.NativeGame]::PROCESS_MEMORY_PRIORITY,[ref]$memory,[uint32][System.Runtime.InteropServices.Marshal]::SizeOf([type][TweakYbx.MemoryPriority]))){$result.Applied+=@('memory priority')}else{$result.Issues+=@($Record.Name+': memory priority unchanged')}
+    }
+    if($CpuLimitPercent -gt 0 -and $Record.JobName) {
+      $jobAccess=[TweakYbx.NativeGame]::JOB_OBJECT_ASSIGN_PROCESS -bor [TweakYbx.NativeGame]::JOB_OBJECT_SET_ATTRIBUTES -bor [TweakYbx.NativeGame]::JOB_OBJECT_QUERY
+      $job=[TweakYbx.NativeGame]::CreateJobObject([IntPtr]::Zero,[string]$Record.JobName)
+      if($job -eq [IntPtr]::Zero){$result.Issues+=@($Record.Name+': CPU limiter could not create a job')}else{
+        try {
+          $rate=New-Object TweakYbx.JobCpuRate;$rate.ControlFlags=[TweakYbx.NativeGame]::CPU_RATE_ENABLE -bor [TweakYbx.NativeGame]::CPU_RATE_HARD_CAP;$rate.CpuRate=[uint32]($CpuLimitPercent*100)
+          $size=[uint32][System.Runtime.InteropServices.Marshal]::SizeOf([type][TweakYbx.JobCpuRate])
+          if(-not [TweakYbx.NativeGame]::SetInformationJobObject($job,[TweakYbx.NativeGame]::JOB_OBJECT_CPU_RATE_CONTROL,[ref]$rate,$size)){$result.Issues+=@($Record.Name+': CPU limiter setup was rejected')}
+          elseif(-not [TweakYbx.NativeGame]::AssignProcessToJobObject($job,$handle)){$result.Issues+=@($Record.Name+': CPU limiter could not attach to this app')}
+          else{$result.Applied+=@(('CPU cap {0}%' -f $CpuLimitPercent))}
+        } finally {[void][TweakYbx.NativeGame]::CloseHandle($job)}
+      }
+    }
+  } finally {[void][TweakYbx.NativeGame]::CloseHandle($handle)}
+  return $result
+}
+function Restore-GameProcessRecord($Record) {
+  $issues=@();if(-not (Test-GameProcessIdentity $Record)){return $issues}
+  $access=[TweakYbx.NativeGame]::PROCESS_QUERY_LIMITED_INFORMATION -bor [TweakYbx.NativeGame]::PROCESS_SET_INFORMATION -bor [TweakYbx.NativeGame]::PROCESS_SET_QUOTA
+  $handle=[TweakYbx.NativeGame]::OpenProcess($access,$false,[uint32]$Record.ProcessId)
+  if($handle -eq [IntPtr]::Zero){return @($Record.Name+': could not restore process settings')}
+  try {
+    if([uint32]$Record.PriorityClass -gt 0 -and -not [TweakYbx.NativeGame]::SetPriorityClass($handle,[uint32]$Record.PriorityClass)){$issues+=@($Record.Name+': priority restore failed')}
+    if([bool]$Record.PowerAvailable){$power=New-Object TweakYbx.ProcessPowerThrottle;$power.Version=[uint32]$Record.PowerVersion;$power.ControlMask=[uint32]$Record.PowerControlMask;$power.StateMask=[uint32]$Record.PowerStateMask;if(-not [TweakYbx.NativeGame]::SetProcessInformation($handle,[TweakYbx.NativeGame]::PROCESS_POWER_THROTTLING,[ref]$power,[uint32][System.Runtime.InteropServices.Marshal]::SizeOf([type][TweakYbx.ProcessPowerThrottle]))){$issues+=@($Record.Name+': efficiency mode restore failed')}}
+    if([bool]$Record.MemoryAvailable){$memory=New-Object TweakYbx.MemoryPriority;$memory.Value=[uint32]$Record.MemoryPriority;if(-not [TweakYbx.NativeGame]::SetProcessInformation($handle,[TweakYbx.NativeGame]::PROCESS_MEMORY_PRIORITY,[ref]$memory,[uint32][System.Runtime.InteropServices.Marshal]::SizeOf([type][TweakYbx.MemoryPriority]))){$issues+=@($Record.Name+': memory priority restore failed')}}
+  } finally {[void][TweakYbx.NativeGame]::CloseHandle($handle)}
+  return $issues
+}
+function Clear-GameCpuJob($Record) {
+  if(-not $Record.JobName -or -not (Test-GameProcessIdentity $Record)){return @()}
+  $access=[TweakYbx.NativeGame]::JOB_OBJECT_SET_ATTRIBUTES -bor [TweakYbx.NativeGame]::JOB_OBJECT_QUERY
+  $job=[TweakYbx.NativeGame]::OpenJobObject($access,$false,[string]$Record.JobName)
+  if($job -eq [IntPtr]::Zero){return @()}
+  try {$rate=New-Object TweakYbx.JobCpuRate;$rate.ControlFlags=[TweakYbx.NativeGame]::CPU_RATE_ENABLE -bor [TweakYbx.NativeGame]::CPU_RATE_HARD_CAP;$rate.CpuRate=10000;if(-not [TweakYbx.NativeGame]::SetInformationJobObject($job,[TweakYbx.NativeGame]::JOB_OBJECT_CPU_RATE_CONTROL,[ref]$rate,[uint32][System.Runtime.InteropServices.Marshal]::SizeOf([type][TweakYbx.JobCpuRate]))){return @($Record.Name+': CPU cap recovery needs attention')}} finally {[void][TweakYbx.NativeGame]::CloseHandle($job)}
+  return @()
+}
+function Apply-GameGovernorBackground($State) {
+  $issues=@()
+  foreach($record in @($State.BackgroundRecords)) {
+    if(-not $record){continue}
+    $result=Set-GameProcessProfile $record -LowerPriority:([bool]$State.LowerBackgroundPriority) -EcoQoS:([bool]$State.EcoQoS) -ProtectMemory:([bool]$State.LowerMemoryPriority) -CpuLimitPercent:([int]$State.CpuLimitPercent)
+    $issues+=@($result.Issues | Where-Object {$_})
+  }
+  return @($issues)
+}
+function Restore-GameGovernorBackground($State) {
+  $issues=@()
+  foreach($record in @($State.BackgroundRecords)) {if($record){$issues+=@(Clear-GameCpuJob $record);$issues+=@(Restore-GameProcessRecord $record)}}
+  return @($issues)
+}
+function Update-GameGovernorPressure([object]$State) {
+  if(-not $State -or -not [bool]$State.AdaptivePressureOnly){return}
+  $cpu=[TweakYbx.NativeGame]::GetSystemCpuPercent()
+  $memory=[TweakYbx.NativeGame]::GetMemoryLoadPercent();$high=($cpu -ge 70 -or $memory -ge 85);$low=(($cpu -ge 0 -and $cpu -le 50) -and ($memory -lt 0 -or $memory -le 75))
+  if($high){$script:GameGovernorHighSamples++;$script:GameGovernorLowSamples=0}elseif($low){$script:GameGovernorLowSamples++;$script:GameGovernorHighSamples=0}else{$script:GameGovernorHighSamples=0;$script:GameGovernorLowSamples=0}
+  if(-not [bool]$State.BackgroundApplied -and $script:GameGovernorHighSamples -ge 3){$issues=Apply-GameGovernorBackground $State;$State.BackgroundApplied=$true;$State.PressureIssues=@($issues);try{Save-GameSessionState $State}catch{};$script:GameGovernorHighSamples=0;if($script:GameGovernorStatusLabel){$script:GameGovernorStatusLabel.Text='High CPU or memory load persisted. Selected background rules are active until load eases.'}}
+  if([bool]$State.BackgroundApplied -and $script:GameGovernorLowSamples -ge 4){$issues=Restore-GameGovernorBackground $State;if($issues.Count -eq 0){$State.BackgroundApplied=$false;$State.PressureIssues=@();try{Save-GameSessionState $State}catch{};if($script:GameGovernorStatusLabel){$script:GameGovernorStatusLabel.Text='System load eased. Background app settings were restored; the game session is still active.'}};$script:GameGovernorLowSamples=0}
+}
+function Get-GameGpuSnapshot([string]$ExecutablePath) {
+  $key=$null
+  try {$key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\DirectX\UserGpuPreferences',$false);if(-not $key){return [pscustomobject]@{Path=$ExecutablePath;Exists=$false;Value=''}};$value=$key.GetValue($ExecutablePath,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames);return [pscustomobject]@{Path=$ExecutablePath;Exists=($null -ne $value);Value=[string]$value}} finally {if($key){$key.Dispose()}}
+}
+function Set-GameGpuPreference([string]$ExecutablePath,[int]$Preference) {
+  if(-not (Test-Path -LiteralPath $ExecutablePath -PathType Leaf)){throw 'The selected game executable no longer exists.'}
+  $key=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Microsoft\DirectX\UserGpuPreferences')
+  try {$expected='GpuPreference={0};' -f $Preference;$key.SetValue($ExecutablePath,$expected,[Microsoft.Win32.RegistryValueKind]::String);$actual=[string]$key.GetValue($ExecutablePath,'');if($actual -ne $expected){throw 'Windows GPU preference did not verify after writing.'}} finally {$key.Dispose()}
+}
+function Restore-GameGpuPreference($Snapshot) {
+  if(-not $Snapshot -or -not $Snapshot.Path){return @()}
+  $key=$null
+  try {
+    $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\DirectX\UserGpuPreferences',$true)
+    if(-not $key -and [bool]$Snapshot.Exists){$key=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Microsoft\DirectX\UserGpuPreferences')}
+    if(-not $key){return @()}
+    if([bool]$Snapshot.Exists){$key.SetValue([string]$Snapshot.Path,[string]$Snapshot.Value,[Microsoft.Win32.RegistryValueKind]::String)}else{$key.DeleteValue([string]$Snapshot.Path,$false)}
+  } catch {return @('GPU preference restore failed: '+$_.Exception.Message)} finally {if($key){$key.Dispose()}}
+  return @()
+}
+function Restore-GameGovernorState($State,[switch]$Quiet) {
+  if(-not $State){return $true}
+  $issues=@()
+  $issues+=@(Restore-GameGovernorBackground $State)
+  if($State.GameRecord){$issues+=@(Restore-GameProcessRecord $State.GameRecord)}
+  if($State.GpuSnapshot){$issues+=@(Restore-GameGpuPreference $State.GpuSnapshot)}
+  if([bool]$State.PowerPlanApplied -and $State.OriginalPowerGuid){try{if(-not (Set-GamePowerGuid ([string]$State.OriginalPowerGuid))){$issues+=@('Previous power plan could not be restored.')}}catch{$issues+=@('Previous power plan restore failed: '+$_.Exception.Message)}}
+  if($issues.Count -eq 0) {
+    if(Test-Path -LiteralPath $script:GameSessionFile){Remove-Item -LiteralPath $script:GameSessionFile -Force -ErrorAction Stop}
+    $script:ActiveGameGovernorSession=$null;$script:GameGovernorMonitorStarted=$false;$script:GameGovernorMonitorProcessId=0
+    if($script:GameGovernorStatusLabel){$script:GameGovernorStatusLabel.Text='Session ended. Saved process, GPU, and power settings were restored.'}
+    if($script:GameGovernorStartButton){$script:GameGovernorStartButton.Enabled=$true};if($script:GameGovernorRestoreButton){$script:GameGovernorRestoreButton.Enabled=$false}
+    if(-not $Quiet){Set-Status 'Game session ended and previous settings were restored.'}
+    return $true
+  }
+  $State.RestoreIssues=@($issues);try{Save-GameSessionState $State}catch{}
+  if($script:GameGovernorStatusLabel){$script:GameGovernorStatusLabel.Text=('Restore needs attention: '+(@($issues) -join ' | '))}
+  if($script:GameGovernorRestoreButton){$script:GameGovernorRestoreButton.Enabled=$true}
+  if(-not $Quiet){Set-Status 'Some game-session settings need another restore attempt.';Show-Notice ((@($issues) -join [Environment]::NewLine)+'`nThe session record was kept so you can retry Restore.') 'Game session restore needs attention' 'Warning'}
+  return $false
+}
+function Get-GameAcPowerOnline {
+  try { return ([System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -eq [System.Windows.Forms.PowerLineStatus]::Online) } catch { return $false }
+}
+function Start-GameGovernorMonitor {
+  if(-not (Test-Path -LiteralPath $script:GameSessionFile)){return $false}
+  $script:GameGovernorMonitorProcessId=0
+  try {
+    $monitorArguments='-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -MonitorGameSession -AdminApproved' -f $PSCommandPath
+    $monitor=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $monitorArguments -WindowStyle Hidden -PassThru -ErrorAction Stop
+    Start-Sleep -Milliseconds 250
+    if($monitor.HasExited){$script:GameGovernorMonitorProcessId=0;return $false}
+    $script:GameGovernorMonitorProcessId=[int]$monitor.Id
+    return $true
+  } catch { return $false }
+}
+function Test-GameGovernorMonitorRunning {
+  if([int]$script:GameGovernorMonitorProcessId -le 0){return $false}
+  try{$monitor=Get-Process -Id ([int]$script:GameGovernorMonitorProcessId) -ErrorAction Stop;return (-not $monitor.HasExited)}catch{return $false}
+}
+function Get-GameProfiles {
+  if(-not (Test-Path -LiteralPath $script:GameProfilesFile)){return @()}
+  try{return @(Get-Content -LiteralPath $script:GameProfilesFile -Raw | ConvertFrom-Json -ErrorAction Stop)}catch{return @()}
+}
+function Save-GameProfile($Profile) {
+  $profiles=@(Get-GameProfiles | Where-Object {-not [string]::Equals([string]$_.Path,[string]$Profile.Path,[System.StringComparison]::OrdinalIgnoreCase)})
+  $profiles=@($Profile)+$profiles;if($profiles.Count -gt 100){$profiles=@($profiles | Select-Object -First 100)}
+  New-Item -ItemType Directory -Path $script:StateDir -Force | Out-Null
+  ConvertTo-Json -InputObject @($profiles) -Depth 8 | Set-Content -LiteralPath $script:GameProfilesFile -Encoding UTF8
+}
+function Restore-PendingGameGovernorSession {
+  if(-not (Test-Path -LiteralPath $script:GameSessionFile)){return}
+  try {
+    $state=Get-Content -LiteralPath $script:GameSessionFile -Raw | ConvertFrom-Json -ErrorAction Stop
+    if(-not $state.GameRecord -and -not $state.BackgroundRecords -and -not $state.GpuSnapshot -and -not $state.OriginalPowerGuid){Remove-Item -LiteralPath $script:GameSessionFile -Force;return}
+    $script:ActiveGameGovernorSession=$state
+    $gameStillRunning=$false;if($state.GameRecord){$gameStillRunning=Test-GameProcessIdentity $state.GameRecord}
+    if(-not $gameStillRunning){[void](Restore-GameGovernorState $state -Quiet);return}
+    if($script:GameGovernorStartButton){$script:GameGovernorStartButton.Enabled=$false};if($script:GameGovernorRestoreButton){$script:GameGovernorRestoreButton.Enabled=$true}
+    if($script:GameGovernorStatusLabel){$script:GameGovernorStatusLabel.Text=('Recovered active session for {0}. A background monitor will restore it when the game closes.' -f [IO.Path]::GetFileNameWithoutExtension([string]$state.GamePath))}
+    $script:GameGovernorMonitorStarted=Start-GameGovernorMonitor
+  } catch {Set-Status ('A saved game session could not be read: '+$_.Exception.Message);if($script:GameGovernorStatusLabel){$script:GameGovernorStatusLabel.Text='A saved session needs review. Restore was not guessed.'}}
+}
+
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+if(-not ('TweakYbx.NativeScroll' -as [type])) {
+  Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace TweakYbx {
+  public static class NativeScroll {
+    [DllImport("user32.dll", CharSet=CharSet.Auto)]
+    public static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
+  }
+}
+'@ -ErrorAction Stop
+}
+if(-not ('TweakYbx.NativeGame' -as [type])) {
+  Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace TweakYbx {
+  [StructLayout(LayoutKind.Sequential)] public struct ProcessPowerThrottle { public uint Version; public uint ControlMask; public uint StateMask; }
+  [StructLayout(LayoutKind.Sequential)] public struct MemoryPriority { public uint Value; }
+  [StructLayout(LayoutKind.Sequential)] public struct JobCpuRate { public uint ControlFlags; public uint CpuRate; }
+  [StructLayout(LayoutKind.Sequential)] public struct NativeFileTime { public uint Low; public uint High; }
+  [StructLayout(LayoutKind.Sequential)] public struct NativeMemoryStatusEx { public uint Length; public uint Load; public ulong TotalPhysical; public ulong AvailablePhysical; public ulong TotalPageFile; public ulong AvailablePageFile; public ulong TotalVirtual; public ulong AvailableVirtual; public ulong AvailableExtendedVirtual; }
+  public static class NativeGame {
+    public const uint PROCESS_SET_INFORMATION=0x0200;
+    public const uint PROCESS_SET_QUOTA=0x0100;
+    public const uint PROCESS_TERMINATE=0x0001;
+    public const uint PROCESS_QUERY_LIMITED_INFORMATION=0x1000;
+    public const uint JOB_OBJECT_ASSIGN_PROCESS=0x0001;
+    public const uint JOB_OBJECT_SET_ATTRIBUTES=0x0002;
+    public const uint JOB_OBJECT_QUERY=0x0004;
+    public const int PROCESS_MEMORY_PRIORITY=0;
+    public const int PROCESS_POWER_THROTTLING=4;
+    public const int JOB_OBJECT_CPU_RATE_CONTROL=15;
+    public const uint CPU_RATE_ENABLE=0x1;
+    public const uint CPU_RATE_HARD_CAP=0x4;
+    private static bool hasCpuSample=false;
+    private static ulong previousIdle=0,previousKernel=0,previousUser=0;
+    [DllImport("kernel32.dll", SetLastError=true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetSystemTimes(out NativeFileTime idle,out NativeFileTime kernel,out NativeFileTime user);
+    [DllImport("kernel32.dll", SetLastError=true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GlobalMemoryStatusEx(ref NativeMemoryStatusEx status);
+    private static ulong FileTimeValue(NativeFileTime value) { return ((ulong)value.High<<32)|value.Low; }
+    public static double GetSystemCpuPercent() {
+      NativeFileTime idle,kernel,user;
+      if(!GetSystemTimes(out idle,out kernel,out user)) return -1.0;
+      ulong nowIdle=FileTimeValue(idle),nowKernel=FileTimeValue(kernel),nowUser=FileTimeValue(user);
+      if(!hasCpuSample) { previousIdle=nowIdle;previousKernel=nowKernel;previousUser=nowUser;hasCpuSample=true;return -1.0; }
+      ulong idleDelta=nowIdle-previousIdle,kernelDelta=nowKernel-previousKernel,userDelta=nowUser-previousUser;
+      previousIdle=nowIdle;previousKernel=nowKernel;previousUser=nowUser;
+      ulong total=kernelDelta+userDelta;if(total==0 || kernelDelta<idleDelta)return -1.0;
+      double busy=(double)(kernelDelta-idleDelta+userDelta)/(double)total*100.0;
+      return Math.Max(0.0,Math.Min(100.0,busy));
+    }
+    public static int GetMemoryLoadPercent() { NativeMemoryStatusEx status=new NativeMemoryStatusEx();status.Length=(uint)Marshal.SizeOf(typeof(NativeMemoryStatusEx));if(!GlobalMemoryStatusEx(ref status))return -1;return (int)Math.Min(100U,status.Load); }
+    [DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
+    [DllImport("kernel32.dll", SetLastError=true)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError=true)] public static extern uint GetPriorityClass(IntPtr process);
+    [DllImport("kernel32.dll", SetLastError=true)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool SetPriorityClass(IntPtr process,uint priorityClass);
+    [DllImport("kernel32.dll", SetLastError=true)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool GetProcessInformation(IntPtr process,int informationClass,ref ProcessPowerThrottle information,uint size);
+    [DllImport("kernel32.dll", SetLastError=true)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool SetProcessInformation(IntPtr process,int informationClass,ref ProcessPowerThrottle information,uint size);
+    [DllImport("kernel32.dll", SetLastError=true)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool GetProcessInformation(IntPtr process,int informationClass,ref MemoryPriority information,uint size);
+    [DllImport("kernel32.dll", SetLastError=true)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool SetProcessInformation(IntPtr process,int informationClass,ref MemoryPriority information,uint size);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern IntPtr CreateJobObject(IntPtr attributes,string name);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern IntPtr OpenJobObject(uint access,bool inherit,string name);
+    [DllImport("kernel32.dll", SetLastError=true)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool AssignProcessToJobObject(IntPtr job,IntPtr process);
+    [DllImport("kernel32.dll", SetLastError=true)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool SetInformationJobObject(IntPtr job,int informationClass,ref JobCpuRate information,uint size);
+  }
+}
+'@ -ErrorAction Stop
+}
+if($MonitorGameSession) {
+  try {
+    if(Test-Path -LiteralPath $script:GameSessionFile) {
+      $monitorState=Get-Content -LiteralPath $script:GameSessionFile -Raw | ConvertFrom-Json -ErrorAction Stop
+      if($monitorState.GameRecord) {
+        $lastAc=$null;$highSamples=0;$lowSamples=0
+        while(Test-GameProcessIdentity $monitorState.GameRecord) {
+          if(-not (Test-Path -LiteralPath $script:GameSessionFile)){break}
+          if([bool]$monitorState.PowerOnAcOnly) {
+            $isAc=Get-GameAcPowerOnline
+            if($null -eq $lastAc -or $isAc -ne $lastAc) {
+              if($isAc -and $monitorState.SelectedPowerGuid -and -not [bool]$monitorState.PowerPlanApplied) {
+                $monitorState.PowerPlanApplied=$true;try{Save-GameSessionState $monitorState}catch{}
+                if(Set-GamePowerGuid ([string]$monitorState.SelectedPowerGuid)){$lastAc=$true}else{$monitorState.PowerPlanApplied=$false;$lastAc=$null;try{Save-GameSessionState $monitorState}catch{}}
+              } elseif((-not $isAc) -and [bool]$monitorState.PowerPlanApplied) {
+                if(Set-GamePowerGuid ([string]$monitorState.OriginalPowerGuid)){$monitorState.PowerPlanApplied=$false;$lastAc=$false;try{Save-GameSessionState $monitorState}catch{}}else{$lastAc=$null}
+              } else {$lastAc=$isAc}
+            }
+          }
+          if([bool]$monitorState.AdaptivePressureOnly) {
+            $cpu=[TweakYbx.NativeGame]::GetSystemCpuPercent();$memory=[TweakYbx.NativeGame]::GetMemoryLoadPercent();$high=($cpu -ge 70 -or $memory -ge 85);$low=(($cpu -ge 0 -and $cpu -le 50) -and ($memory -lt 0 -or $memory -le 75))
+            if($high){$highSamples++;$lowSamples=0}elseif($low){$lowSamples++;$highSamples=0}else{$highSamples=0;$lowSamples=0}
+            if(-not [bool]$monitorState.BackgroundApplied -and $highSamples -ge 3){$pressureIssues=Apply-GameGovernorBackground $monitorState;$monitorState.BackgroundApplied=$true;$monitorState.PressureIssues=@($pressureIssues);try{Save-GameSessionState $monitorState}catch{};$highSamples=0}
+            if([bool]$monitorState.BackgroundApplied -and $lowSamples -ge 4){$pressureIssues=Restore-GameGovernorBackground $monitorState;if($pressureIssues.Count -eq 0){$monitorState.BackgroundApplied=$false;$monitorState.PressureIssues=@();try{Save-GameSessionState $monitorState}catch{}};$lowSamples=0}
+          }
+          Start-Sleep -Seconds 2
+          if(Test-Path -LiteralPath $script:GameSessionFile){try{$monitorState=Get-Content -LiteralPath $script:GameSessionFile -Raw | ConvertFrom-Json -ErrorAction Stop}catch{}}
+        }
+        if(Test-Path -LiteralPath $script:GameSessionFile){[void](Restore-GameGovernorState $monitorState -Quiet)}
+      }
+    }
+  } catch {}
+  exit
+}
 [System.Windows.Forms.Application]::EnableVisualStyles()
+
+$script:DarkScrollbarHosts=New-Object System.Collections.ArrayList
+$script:DarkScrollbarBorderColor=[System.Drawing.Color]::FromArgb(61,76,96)
+function Get-DarkScrollThumbBounds($ScrollHost,[int]$Height) {
+  $maximum=[Math]::Max(0,[int]$ScrollHost.Maximum);$viewport=[Math]::Max(1,[int]$ScrollHost.Viewport)
+  if($maximum -le 0 -or $Height -le 0){return (New-Object System.Drawing.Rectangle(0,0,0,0))}
+  $thumbHeight=[Math]::Min($Height,[Math]::Max(26,[int][Math]::Round($Height*$viewport/[double]($maximum+$viewport))))
+  $travel=[Math]::Max(0,$Height-$thumbHeight);$top=0
+  if($maximum -gt 0 -and $travel -gt 0){$top=[int][Math]::Round($travel*[Math]::Max(0,[Math]::Min($maximum,[int]$ScrollHost.Value))/[double]$maximum)}
+  return (New-Object System.Drawing.Rectangle(2,$top,([Math]::Max(1,[int]$ScrollHost.Bar.ClientSize.Width-4)),$thumbHeight))
+}
+function Set-DarkScrollHostValue($ScrollHost,[int]$Value) {
+  if(-not $ScrollHost -or -not $ScrollHost.Target -or $ScrollHost.Target.IsDisposed){return}
+  $Value=[Math]::Max(0,[Math]::Min([int]$ScrollHost.Maximum,$Value))
+  if($ScrollHost.Kind -eq 'Panel') {
+    if($ScrollHost.Target.AutoScrollPosition.Y -ne (-$Value)){$ScrollHost.Target.AutoScrollPosition=New-Object System.Drawing.Point(0,$Value)}
+  } elseif($ScrollHost.Kind -eq 'ListView' -and $ScrollHost.Target.Items.Count -gt 0) {
+    $current=0;try{if($ScrollHost.Target.TopItem){$current=[int]$ScrollHost.Target.TopItem.Index}}catch{}
+    $rowHeight=[Math]::Max(1,$ScrollHost.Target.Font.Height+6);$delta=($Value-$current)*$rowHeight
+    if($delta -ne 0){[void][TweakYbx.NativeScroll]::SendMessage($ScrollHost.Target.Handle,0x1014,[IntPtr]::Zero,[IntPtr]$delta)}
+  } elseif($ScrollHost.Kind -eq 'TextBox') {
+    $current=[int][TweakYbx.NativeScroll]::SendMessage($ScrollHost.Target.Handle,0xCE,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32();$delta=$Value-$current
+    if($delta -ne 0){[void][TweakYbx.NativeScroll]::SendMessage($ScrollHost.Target.Handle,0xB6,[IntPtr]::Zero,[IntPtr]$delta)}
+  } elseif($ScrollHost.Kind -eq 'VScrollBar') {
+    $maximum=[Math]::Max([int]$ScrollHost.Target.Minimum,[int]$ScrollHost.Target.Maximum-[int]$ScrollHost.Target.LargeChange+1)
+    $ScrollHost.Target.Value=[Math]::Max([int]$ScrollHost.Target.Minimum,[Math]::Min($maximum,$Value))
+  }
+  $ScrollHost.Value=$Value
+  if($ScrollHost.Bar -and -not $ScrollHost.Bar.IsDisposed){$ScrollHost.Bar.Invalidate()}
+}
+function Update-DarkScrollHost($ScrollHost) {
+  if(-not $ScrollHost -or -not $ScrollHost.Target -or $ScrollHost.Target.IsDisposed -or -not $ScrollHost.Bar -or $ScrollHost.Bar.IsDisposed){return}
+  $oldMaximum=[int]$ScrollHost.Maximum;$oldValue=[int]$ScrollHost.Value;$oldViewport=[int]$ScrollHost.Viewport;$oldBounds=$ScrollHost.Bar.Bounds;$oldVisible=[bool]$ScrollHost.Bar.Visible
+  $target=$ScrollHost.Target
+  if($ScrollHost.Kind -eq 'Panel') {
+    $ScrollHost.Viewport=[Math]::Max(1,[int]$target.ClientSize.Height)
+    $ScrollHost.Maximum=[Math]::Max(0,[int]$target.DisplayRectangle.Height-[int]$target.ClientSize.Height)
+    $ScrollHost.Value=[Math]::Max(0,-[int]$target.AutoScrollPosition.Y)
+  } elseif($ScrollHost.Kind -eq 'ListView') {
+    $rowHeight=[Math]::Max(1,$target.Font.Height+6);$headerHeight=0
+    if($target.View -eq [System.Windows.Forms.View]::Details){$headerHeight=$rowHeight+3}
+    $ScrollHost.Viewport=[Math]::Max(1,[int][Math]::Floor(($target.ClientSize.Height-$headerHeight)/[double]$rowHeight))
+    $ScrollHost.Maximum=[Math]::Max(0,[int]$target.Items.Count-[int]$ScrollHost.Viewport)
+    $ScrollHost.Value=0;try{if($target.TopItem){$ScrollHost.Value=[int]$target.TopItem.Index}}catch{}
+  } elseif($ScrollHost.Kind -eq 'TextBox') {
+    $ScrollHost.Value=[int][TweakYbx.NativeScroll]::SendMessage($target.Handle,0xCE,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
+    $bottomChar=$target.GetCharIndexFromPosition((New-Object System.Drawing.Point(0,[Math]::Max(0,$target.ClientSize.Height-1))))
+    $lastLine=[Math]::Max($ScrollHost.Value,[int]$target.GetLineFromCharIndex($bottomChar));$totalLines=[Math]::Max(1,[int]$target.GetLineFromCharIndex($target.TextLength)+1)
+    $ScrollHost.Viewport=[Math]::Max(1,$lastLine-[int]$ScrollHost.Value+1);$ScrollHost.Maximum=[Math]::Max(0,$totalLines-[int]$ScrollHost.Viewport)
+  } elseif($ScrollHost.Kind -eq 'VScrollBar') {
+    $ScrollHost.Viewport=[Math]::Max(1,[int]$target.LargeChange);$ScrollHost.Maximum=[Math]::Max(0,[int]$target.Maximum-[int]$target.Minimum-[int]$target.LargeChange+1);$ScrollHost.Value=[int]$target.Value
+  }
+  $parent=$target.Parent
+  if($parent) {
+    $nativeWidth=[System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth;$barWidth=$nativeWidth
+    if($ScrollHost.Kind -eq 'VScrollBar'){$x=[int]$target.Left}else{$x=[Math]::Max(0,[int]$target.Left+[int]$target.Width-$nativeWidth)}
+    $ScrollHost.Bar.Location=New-Object System.Drawing.Point($x,[int]$target.Top)
+    $ScrollHost.Bar.Size=New-Object System.Drawing.Size($barWidth,[Math]::Max(1,[int]$target.Height))
+  }
+  $ScrollHost.Bar.Visible=([bool]$target.Visible -and [int]$ScrollHost.Maximum -gt 0 -and [int]$ScrollHost.Bar.Height -gt 28)
+  if($ScrollHost.Bar.Visible -and $ScrollHost.Bar.Parent -and $ScrollHost.Bar.Parent.Controls.GetChildIndex($ScrollHost.Bar) -ne 0){$ScrollHost.Bar.BringToFront()}
+  if($oldMaximum -ne [int]$ScrollHost.Maximum -or $oldValue -ne [int]$ScrollHost.Value -or $oldViewport -ne [int]$ScrollHost.Viewport -or $oldBounds -ne $ScrollHost.Bar.Bounds -or $oldVisible -ne [bool]$ScrollHost.Bar.Visible){$ScrollHost.Bar.Invalidate()}
+}
+function Register-DarkScrollbarHost([System.Windows.Forms.Control]$Target,[string]$Kind) {
+  if(-not $Target -or $Target.IsDisposed -or -not $Target.Parent -or -not $Target.IsHandleCreated){return}
+  foreach($existing in $script:DarkScrollbarHosts){if($existing.Target -eq $Target){return}}
+  $scrollHost=@{Target=$Target;Kind=$Kind;Bar=$null;Maximum=0;Value=0;Viewport=1;Dragging=$false;DragOffset=0;Hover=$false}
+  $trackColor=$Target.BackColor;if($Kind -eq 'VScrollBar' -and $Target.Parent){$trackColor=$Target.Parent.BackColor};$thumbColor=[System.Drawing.Color]::FromArgb([Math]::Max(7,[int][Math]::Round($trackColor.R*0.55)),[Math]::Max(8,[int][Math]::Round($trackColor.G*0.55)),[Math]::Max(10,[int][Math]::Round($trackColor.B*0.55)))
+  $scrollHost.TrackColor=$trackColor;$scrollHost.ThumbColor=$thumbColor
+  $bar=New-Object System.Windows.Forms.Panel;$bar.Name='TweakYbxDarkScrollbar';$bar.Width=[System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth;$bar.BackColor=$trackColor;$bar.Tag=$scrollHost;$bar.Visible=$false
+  $bar.Add_Paint({
+    param($sender,$eventArgs)
+    $state=$sender.Tag;$graphics=$eventArgs.Graphics
+    $trackBrush=New-Object System.Drawing.SolidBrush($state.TrackColor)
+    try{$graphics.FillRectangle($trackBrush,$sender.ClientRectangle)}finally{$trackBrush.Dispose()}
+    $thumbRect=Get-DarkScrollThumbBounds $state $sender.ClientSize.Height;$state.ThumbBounds=$thumbRect
+    if($thumbRect.Height -gt 0) {
+      $thumbColor=$state.ThumbColor
+      if($state.Hover){$thumbColor=[System.Drawing.Color]::FromArgb([Math]::Min(255,$thumbColor.R+5),[Math]::Min(255,$thumbColor.G+6),[Math]::Min(255,$thumbColor.B+8))}
+      $thumbBrush=New-Object System.Drawing.SolidBrush($thumbColor);$edgePen=New-Object System.Drawing.Pen($script:DarkScrollbarBorderColor,1)
+      try{$graphics.FillRectangle($thumbBrush,$thumbRect);$graphics.DrawRectangle($edgePen,$thumbRect.X,$thumbRect.Y,[Math]::Max(0,$thumbRect.Width-1),[Math]::Max(0,$thumbRect.Height-1))}finally{$thumbBrush.Dispose();$edgePen.Dispose()}
+    }
+  })
+  $bar.Add_MouseDown({
+    param($sender,$eventArgs)
+    if($eventArgs.Button -ne [System.Windows.Forms.MouseButtons]::Left){return}
+    $state=$sender.Tag;$thumbRect=Get-DarkScrollThumbBounds $state $sender.ClientSize.Height
+    if($thumbRect.Contains($eventArgs.Location)){$state.Dragging=$true;$state.DragOffset=$eventArgs.Y-$thumbRect.Top;$sender.Capture=$true;return}
+    $pageStep=[Math]::Max(1,[int]$state.Viewport);$next=[int]$state.Value
+    if($eventArgs.Y -lt $thumbRect.Top){$next-=$pageStep}else{$next+=$pageStep}
+    Set-DarkScrollHostValue $state $next
+  })
+  $bar.Add_MouseMove({
+    param($sender,$eventArgs)
+    $state=$sender.Tag
+    if($state.Dragging) {
+      $thumbRect=Get-DarkScrollThumbBounds $state $sender.ClientSize.Height;$travel=[Math]::Max(1,$sender.ClientSize.Height-$thumbRect.Height)
+      $top=[Math]::Max(0,[Math]::Min($travel,$eventArgs.Y-[int]$state.DragOffset))
+      $next=[int][Math]::Round($top*[int]$state.Maximum/[double]$travel);Set-DarkScrollHostValue $state $next
+    } else {$state.Hover=$true;$sender.Invalidate()}
+  })
+  $bar.Add_MouseUp({param($sender,$eventArgs)$state=$sender.Tag;$state.Dragging=$false;$sender.Capture=$false})
+  $bar.Add_MouseLeave({param($sender,$eventArgs)$state=$sender.Tag;$state.Hover=$false;$sender.Invalidate()})
+  $scrollHost.Bar=$bar
+  [void]$Target.Parent.Controls.Add($bar);[void]$script:DarkScrollbarHosts.Add($scrollHost)
+  $bar.BringToFront();Update-DarkScrollHost $scrollHost
+}
+function Register-DarkScrollbarHosts([System.Windows.Forms.Control]$Root) {
+  if(-not $Root -or $Root.IsDisposed){return}
+  if($Root -is [System.Windows.Forms.ScrollableControl] -and $Root.AutoScroll){Register-DarkScrollbarHost $Root 'Panel'}
+  if($Root -is [System.Windows.Forms.ListView]){Register-DarkScrollbarHost $Root 'ListView'}
+  if($Root -is [System.Windows.Forms.TextBoxBase] -and $Root.Multiline){Register-DarkScrollbarHost $Root 'TextBox'}
+  if($Root -is [System.Windows.Forms.VScrollBar]){Register-DarkScrollbarHost $Root 'VScrollBar'}
+  foreach($child in @($Root.Controls)){Register-DarkScrollbarHosts $child}
+}
+function Sync-DarkScrollbars {
+  for($index=$script:DarkScrollbarHosts.Count-1;$index -ge 0;$index--) {
+    $scrollHost=$script:DarkScrollbarHosts[$index]
+    if(-not $scrollHost.Target -or $scrollHost.Target.IsDisposed -or -not $scrollHost.Bar -or $scrollHost.Bar.IsDisposed){$script:DarkScrollbarHosts.RemoveAt($index);continue}
+    Update-DarkScrollHost $scrollHost
+  }
+}
 
 # Small, locally drawn icons used by the existing desktop interface.
 $script:UiGlyphCache=@{}
@@ -244,6 +686,16 @@ function Get-UiGlyphImage([string]$Name,[int]$Size=32) {
         Draw-UiOutline $graphics $pen 4 5 16 14 2
         Draw-UiSegment $graphics $pen 7 15 10 11;Draw-UiSegment $graphics $pen 10 11 12 13
         Draw-UiSegment $graphics $pen 12 13 17 8;Draw-UiSegment $graphics $pen 9 19 15 19
+      }
+      'Performance' {
+        Draw-UiOutline $graphics $pen 4 5 16 14 2
+        Draw-UiSegment $graphics $pen 7 15 10 11;Draw-UiSegment $graphics $pen 10 11 12 13
+        Draw-UiSegment $graphics $pen 12 13 17 8;Draw-UiSegment $graphics $pen 9 19 15 19
+      }
+      'Game Governor' {
+        Draw-UiOutline $graphics $pen 3.5 8 17 10 4
+        Draw-UiSegment $graphics $pen 7 11 11 11;Draw-UiSegment $graphics $pen 9 9 9 13
+        $graphics.FillEllipse($pen.Brush,14,10,1.5,1.5);$graphics.FillEllipse($pen.Brush,17,12,1.5,1.5)
       }
       'Install' {
         Draw-UiSegment $graphics $pen 12 5 12 14;Draw-UiSegment $graphics $pen 8 11 12 15
@@ -395,22 +847,30 @@ function Show-Notice([string]$Message,[string]$Title='Tweak ybx',[System.Windows
   [void][System.Windows.Forms.MessageBox]::Show($Message,$Title,[System.Windows.Forms.MessageBoxButtons]::OK,$Icon)
 }
 function Show-ReleaseNotes {
+  $screen=[System.Windows.Forms.Screen]::PrimaryScreen
+  if($script:Form -and -not $script:Form.IsDisposed) { try {$screen=[System.Windows.Forms.Screen]::FromControl($script:Form)} catch {} }
+  $workArea=$screen.WorkingArea
+  $dialogWidth=[Math]::Min(780,[Math]::Max(520,[int]($workArea.Width*0.82)))
+  $dialogHeight=[Math]::Min(760,[Math]::Max(420,[int]($workArea.Height*0.84)))
   $dialog=New-Object System.Windows.Forms.Form
-  $dialog.Text='Tweak ybx updates';$dialog.StartPosition='CenterParent';$dialog.FormBorderStyle=[System.Windows.Forms.FormBorderStyle]::None;$dialog.ShowInTaskbar=$false;$dialog.ClientSize=New-Object System.Drawing.Size(600,440);$dialog.BackColor=[System.Drawing.Color]::FromArgb(23,28,37);$dialog.ForeColor=[System.Drawing.Color]::White
-  $topBar=New-Object System.Windows.Forms.Panel;$topBar.Location=New-Object System.Drawing.Point(0,0);$topBar.Size=New-Object System.Drawing.Size(600,42);$topBar.BackColor=[System.Drawing.Color]::FromArgb(29,35,46);$dialog.Controls.Add($topBar)
-  $windowTitle=New-Label 'Tweak ybx - Updates' 18 8 480 26 10;$windowTitle.ForeColor=[System.Drawing.Color]::FromArgb(215,222,232);$topBar.Controls.Add($windowTitle)
-  $topClose=New-Object System.Windows.Forms.Button;$topClose.Text='X';$topClose.Location=New-Object System.Drawing.Point(556,0);$topClose.Size=New-Object System.Drawing.Size(44,42);$topClose.FlatStyle=[System.Windows.Forms.FlatStyle]::Flat;$topClose.FlatAppearance.BorderSize=0;$topClose.BackColor=$topBar.BackColor;$topClose.ForeColor=[System.Drawing.Color]::White;$topClose.Font=New-Object System.Drawing.Font('Segoe UI',11);$topClose.DialogResult=[System.Windows.Forms.DialogResult]::OK;$topBar.Controls.Add($topClose)
-  $versionCaption=New-Label 'CURRENT VERSION' 28 58 500 20 8;$versionCaption.ForeColor=[System.Drawing.Color]::FromArgb(174,184,198);$dialog.Controls.Add($versionCaption)
-  $versionLabel=New-Label ('v'+$script:AppVersion) 28 78 520 54 30;$versionLabel.Font=New-Object System.Drawing.Font('Segoe UI Semibold',30,[System.Drawing.FontStyle]::Bold);$versionLabel.ForeColor=[System.Drawing.Color]::FromArgb(108,178,255);$dialog.Controls.Add($versionLabel)
-  $heading=New-Label 'What''s new?' 28 146 520 28 15;$heading.Font=New-Object System.Drawing.Font('Segoe UI Semibold',15,[System.Drawing.FontStyle]::Bold);$heading.ForeColor=[System.Drawing.Color]::FromArgb(232,240,251);$dialog.Controls.Add($heading)
-  $divider=New-Object System.Windows.Forms.Panel;$divider.Location=New-Object System.Drawing.Point(28,182);$divider.Size=New-Object System.Drawing.Size(544,1);$divider.BackColor=[System.Drawing.Color]::FromArgb(72,88,110);$dialog.Controls.Add($divider)
-  $y=198
+  $dialog.Text='Tweak ybx updates';$dialog.StartPosition='CenterParent';$dialog.FormBorderStyle=[System.Windows.Forms.FormBorderStyle]::None;$dialog.ShowInTaskbar=$false;$dialog.ClientSize=New-Object System.Drawing.Size($dialogWidth,$dialogHeight);$dialog.BackColor=[System.Drawing.Color]::FromArgb(23,28,37);$dialog.ForeColor=[System.Drawing.Color]::White
+  $topBar=New-Object System.Windows.Forms.Panel;$topBar.Location=New-Object System.Drawing.Point(0,0);$topBar.Size=New-Object System.Drawing.Size($dialogWidth,42);$topBar.BackColor=[System.Drawing.Color]::FromArgb(29,35,46);$dialog.Controls.Add($topBar)
+  $windowTitle=New-Label 'Tweak ybx - Updates' 18 8 ($dialogWidth-82) 26 10;$windowTitle.ForeColor=[System.Drawing.Color]::FromArgb(215,222,232);$topBar.Controls.Add($windowTitle)
+  $topClose=New-Object System.Windows.Forms.Button;$topClose.Text='X';$topClose.Location=New-Object System.Drawing.Point(($dialogWidth-44),0);$topClose.Size=New-Object System.Drawing.Size(44,42);$topClose.FlatStyle=[System.Windows.Forms.FlatStyle]::Flat;$topClose.FlatAppearance.BorderSize=0;$topClose.BackColor=$topBar.BackColor;$topClose.ForeColor=[System.Drawing.Color]::White;$topClose.Font=New-Object System.Drawing.Font('Segoe UI',11);$topClose.DialogResult=[System.Windows.Forms.DialogResult]::OK;$topBar.Controls.Add($topClose)
+  $versionCaption=New-Label 'CURRENT VERSION' 28 58 ($dialogWidth-56) 20 8;$versionCaption.ForeColor=[System.Drawing.Color]::FromArgb(174,184,198);$dialog.Controls.Add($versionCaption)
+  $versionLabel=New-Label ('v'+$script:AppVersion) 28 78 ($dialogWidth-56) 54 30;$versionLabel.Font=New-Object System.Drawing.Font('Segoe UI Semibold',30,[System.Drawing.FontStyle]::Bold);$versionLabel.ForeColor=[System.Drawing.Color]::FromArgb(108,178,255);$dialog.Controls.Add($versionLabel)
+  $heading=New-Label 'What''s new?' 28 146 ($dialogWidth-56) 28 15;$heading.Font=New-Object System.Drawing.Font('Segoe UI Semibold',15,[System.Drawing.FontStyle]::Bold);$heading.ForeColor=[System.Drawing.Color]::FromArgb(232,240,251);$dialog.Controls.Add($heading)
+  $divider=New-Object System.Windows.Forms.Panel;$divider.Location=New-Object System.Drawing.Point(28,182);$divider.Size=New-Object System.Drawing.Size(($dialogWidth-56),1);$divider.BackColor=[System.Drawing.Color]::FromArgb(72,88,110);$dialog.Controls.Add($divider)
+  $itemsPanel=New-Object System.Windows.Forms.Panel;$itemsPanel.Location=New-Object System.Drawing.Point(28,194);$itemsPanel.Size=New-Object System.Drawing.Size(($dialogWidth-56),($dialogHeight-248));$itemsPanel.BackColor=$dialog.BackColor;$itemsPanel.AutoScroll=$true;$itemsPanel.BorderStyle=[System.Windows.Forms.BorderStyle]::None;$dialog.Controls.Add($itemsPanel)
+  $y=8
   foreach($highlight in $script:ReleaseHighlights) {
-    $accent=New-Object System.Windows.Forms.Panel;$accent.Location=New-Object System.Drawing.Point(28,($y+6));$accent.Size=New-Object System.Drawing.Size(3,20);$accent.BackColor=[System.Drawing.Color]::FromArgb(68,151,235);$dialog.Controls.Add($accent)
-    $item=New-Label ([string]$highlight) 42 $y 510 32 10;$item.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242);$dialog.Controls.Add($item)
+    $accent=New-Object System.Windows.Forms.Panel;$accent.Location=New-Object System.Drawing.Point(0,($y+6));$accent.Size=New-Object System.Drawing.Size(3,20);$accent.BackColor=[System.Drawing.Color]::FromArgb(68,151,235);$itemsPanel.Controls.Add($accent)
+    $item=New-Label ([string]$highlight) 14 $y ($dialogWidth-100) 32 10;$item.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242);$itemsPanel.Controls.Add($item)
     $y+=46
   }
-  $closeButton=New-Button 'Close' 460 390 112;$closeButton.Size=New-Object System.Drawing.Size(112,32);$closeButton.DialogResult=[System.Windows.Forms.DialogResult]::OK;$dialog.Controls.Add($closeButton);$dialog.AcceptButton=$closeButton;$dialog.CancelButton=$closeButton
+  $itemsPanel.AutoScrollMinSize=New-Object System.Drawing.Size(0,($y+4))
+  $closeButton=New-Button 'Close' ($dialogWidth-140) ($dialogHeight-44) 112;$closeButton.Size=New-Object System.Drawing.Size(112,32);$closeButton.DialogResult=[System.Windows.Forms.DialogResult]::OK;$dialog.Controls.Add($closeButton);$dialog.AcceptButton=$closeButton;$dialog.CancelButton=$closeButton
+  $dialog.Add_Shown({Register-DarkScrollbarHosts $dialog;Sync-DarkScrollbars})
   $owner=$null;if($script:Form -and -not $script:Form.IsDisposed){$owner=$script:Form}
   try {if($owner){[void]$dialog.ShowDialog($owner)}else{[void]$dialog.ShowDialog()}} finally {$dialog.Dispose()}
 }
@@ -428,6 +888,7 @@ function Confirm-Action([string]$Title,[string]$Description,[string]$Undo='No au
   $undoLabel=New-Label ('Reversal: '+$Undo) 18 312 524 42 9;$undoLabel.ForeColor=[System.Drawing.Color]::FromArgb(188,199,214);$preview.Controls.Add($undoLabel)
   $continue=New-Button 'Continue' 334 350 100;$continue.DialogResult=[System.Windows.Forms.DialogResult]::Yes;$cancel=New-Button 'Cancel' 442 350 100;$cancel.DialogResult=[System.Windows.Forms.DialogResult]::No
   $preview.Controls.AddRange([System.Windows.Forms.Control[]]@($continue,$cancel));$preview.AcceptButton=$continue;$preview.CancelButton=$cancel
+  $preview.Add_Shown({Register-DarkScrollbarHosts $preview;Sync-DarkScrollbars})
   $owner=$null;if($script:Form -and -not $script:Form.IsDisposed){$owner=$script:Form}
   try {if($owner){return ($preview.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::Yes)};return ($preview.ShowDialog() -eq [System.Windows.Forms.DialogResult]::Yes)} finally {$preview.Dispose()}
 }
@@ -1681,6 +2142,8 @@ function Select-Tab($Page) {
     else{$button.BackColor=[System.Drawing.Color]::FromArgb(45,57,74);$button.Font=$script:TabFont}
   }
   $Page.BringToFront()
+  Register-DarkScrollbarHosts $Page
+  Sync-DarkScrollbars
   if($Page -eq $script:InstallPage){Update-InstallPageLayout;Load-VisibleCatalogIcons}
   if($Page -eq $script:SystemPage){Update-SystemPageLayout}
 }
@@ -1857,7 +2320,194 @@ function Update-Dashboard {
 }
 $refreshDashboard.Add_Click({if(Confirm-Action 'Refresh dashboard' 'Reads Windows version, CPU, graphics card, memory, installed app count, startup count, and free space. It does not change settings.') {Update-Dashboard;Set-Status 'Dashboard refreshed.'}})
 
-$performanceTab=New-Tab 'Performance Lab'
+$gameGovernorTab=New-Tab 'Game Governor'
+$script:GameGovernorTitle=New-Label 'YBX Game Governor' 22 15 760 34 18
+$script:GameGovernorTitle.Font=New-Object System.Drawing.Font('Segoe UI Semibold',18,[System.Drawing.FontStyle]::Bold)
+$script:GameGovernorTitle.ForeColor=[System.Drawing.Color]::FromArgb(108,178,255)
+$script:GameGovernorIntro=New-Label 'Build a reversible profile for one game. Apply custom resource rules only to the apps you select.' 22 50 1050 32 10
+$script:GameGovernorIntro.ForeColor=[System.Drawing.Color]::FromArgb(163,180,201)
+$gameGovernorTab.Controls.AddRange([System.Windows.Forms.Control[]]@($script:GameGovernorTitle,$script:GameGovernorIntro))
+$script:GameGovernorStatusCard=New-Object System.Windows.Forms.Panel
+$script:GameGovernorStatusCard.BackColor=[System.Drawing.Color]::FromArgb(31,39,52);$script:GameGovernorStatusCard.Height=56
+$script:GameGovernorStatusCard.Add_Paint({param($sender,$eventArgs)$pen=New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(51,67,88),1);try{$eventArgs.Graphics.DrawRectangle($pen,0,0,($sender.ClientSize.Width-1),($sender.ClientSize.Height-1))}finally{$pen.Dispose()}})
+$script:GameGovernorStatusLabel=New-Label 'No managed game session is active.' 14 8 800 40 10
+$script:GameGovernorStatusLabel.ForeColor=[System.Drawing.Color]::FromArgb(175,205,236)
+$script:GameGovernorStatusCard.Controls.Add($script:GameGovernorStatusLabel);$gameGovernorTab.Controls.Add($script:GameGovernorStatusCard)
+$script:GameGovernorGameGroup=New-Object System.Windows.Forms.GroupBox
+$script:GameGovernorGameGroup.Text='1. Choose the game executable';$script:GameGovernorGameGroup.ForeColor=[System.Drawing.Color]::FromArgb(232,240,251);$script:GameGovernorGameGroup.BackColor=[System.Drawing.Color]::FromArgb(22,26,34)
+$script:GameGovernorPathBox=New-Object System.Windows.Forms.TextBox;$script:GameGovernorPathBox.BackColor=[System.Drawing.Color]::FromArgb(35,42,54);$script:GameGovernorPathBox.ForeColor=[System.Drawing.Color]::White
+$script:GameGovernorBrowseButton=New-Button 'Browse for game...' 0 0 160
+$script:GameGovernorGameHint=New-Label 'Choose the actual game .exe when possible; a launcher may close before the game does.' 0 0 850 24 9
+$script:GameGovernorGameHint.ForeColor=[System.Drawing.Color]::FromArgb(163,180,201)
+$script:GameGovernorGameGroup.Controls.AddRange([System.Windows.Forms.Control[]]@($script:GameGovernorPathBox,$script:GameGovernorBrowseButton,$script:GameGovernorGameHint))
+$script:GameGovernorOptionsGroup=New-Object System.Windows.Forms.GroupBox
+$script:GameGovernorOptionsGroup.Text='2. Session settings';$script:GameGovernorOptionsGroup.ForeColor=[System.Drawing.Color]::FromArgb(232,240,251);$script:GameGovernorOptionsGroup.BackColor=[System.Drawing.Color]::FromArgb(22,26,34)
+$script:GameGovernorGpuLabel=New-Label 'Graphics preference' 12 25 150 24 9
+$script:GameGovernorGpuCombo=New-Object System.Windows.Forms.ComboBox;$script:GameGovernorGpuCombo.DropDownStyle='DropDownList';$script:GameGovernorGpuCombo.BackColor=[System.Drawing.Color]::FromArgb(35,42,54);$script:GameGovernorGpuCombo.ForeColor=[System.Drawing.Color]::White
+[void]$script:GameGovernorGpuCombo.Items.AddRange([object[]]@('Keep current','Windows decides','Power saving','High performance'));$script:GameGovernorGpuCombo.SelectedIndex=0
+$script:GameGovernorPowerLabel=New-Label 'Temporary power plan' 12 59 150 24 9
+$script:GameGovernorPowerCombo=New-Object System.Windows.Forms.ComboBox;$script:GameGovernorPowerCombo.DropDownStyle='DropDownList';$script:GameGovernorPowerCombo.BackColor=[System.Drawing.Color]::FromArgb(35,42,54);$script:GameGovernorPowerCombo.ForeColor=[System.Drawing.Color]::White
+[void]$script:GameGovernorPowerCombo.Items.Add('Keep current')
+$script:GameGovernorPowerPlans=@(Get-GamePowerPlans)
+foreach($plan in $script:GameGovernorPowerPlans){[void]$script:GameGovernorPowerCombo.Items.Add(('{0}  ({1})' -f $plan.Name,$plan.Guid))}
+$script:GameGovernorPowerCombo.SelectedIndex=0
+$script:GameGovernorAcOnlyCheck=New-Object System.Windows.Forms.CheckBox;$script:GameGovernorAcOnlyCheck.Text='Use plan only while plugged in';$script:GameGovernorAcOnlyCheck.AutoSize=$true;$script:GameGovernorAcOnlyCheck.ForeColor=[System.Drawing.Color]::FromArgb(210,220,234);$script:GameGovernorAcOnlyCheck.BackColor=$script:GameGovernorOptionsGroup.BackColor
+$script:GameGovernorRaisePriorityCheck=New-Object System.Windows.Forms.CheckBox;$script:GameGovernorRaisePriorityCheck.Text='Optional: raise game priority one step';$script:GameGovernorRaisePriorityCheck.AutoSize=$true;$script:GameGovernorRaisePriorityCheck.Checked=$false;$script:GameGovernorRaisePriorityCheck.ForeColor=[System.Drawing.Color]::FromArgb(210,220,234);$script:GameGovernorRaisePriorityCheck.BackColor=$script:GameGovernorOptionsGroup.BackColor
+$script:GameGovernorLowerPriorityCheck=New-Object System.Windows.Forms.CheckBox;$script:GameGovernorLowerPriorityCheck.Text='Lower selected app priority';$script:GameGovernorLowerPriorityCheck.AutoSize=$true;$script:GameGovernorLowerPriorityCheck.ForeColor=[System.Drawing.Color]::FromArgb(210,220,234);$script:GameGovernorLowerPriorityCheck.BackColor=$script:GameGovernorOptionsGroup.BackColor
+$script:GameGovernorEcoCheck=New-Object System.Windows.Forms.CheckBox;$script:GameGovernorEcoCheck.Text='Enable efficiency mode (EcoQoS)';$script:GameGovernorEcoCheck.AutoSize=$true;$script:GameGovernorEcoCheck.ForeColor=[System.Drawing.Color]::FromArgb(210,220,234);$script:GameGovernorEcoCheck.BackColor=$script:GameGovernorOptionsGroup.BackColor
+$script:GameGovernorMemoryCheck=New-Object System.Windows.Forms.CheckBox;$script:GameGovernorMemoryCheck.Text='Lower selected app memory priority';$script:GameGovernorMemoryCheck.AutoSize=$true;$script:GameGovernorMemoryCheck.ForeColor=[System.Drawing.Color]::FromArgb(210,220,234);$script:GameGovernorMemoryCheck.BackColor=$script:GameGovernorOptionsGroup.BackColor
+$script:GameGovernorAdaptiveCheck=New-Object System.Windows.Forms.CheckBox;$script:GameGovernorAdaptiveCheck.Text='Wait for CPU >70% or RAM >85%';$script:GameGovernorAdaptiveCheck.AutoSize=$true;$script:GameGovernorAdaptiveCheck.Checked=$true;$script:GameGovernorAdaptiveCheck.ForeColor=[System.Drawing.Color]::FromArgb(210,220,234);$script:GameGovernorAdaptiveCheck.BackColor=$script:GameGovernorOptionsGroup.BackColor
+$script:GameGovernorCpuLabel=New-Label 'Optional CPU cap per app' 12 129 220 24 9
+$script:GameGovernorCpuCombo=New-Object System.Windows.Forms.ComboBox;$script:GameGovernorCpuCombo.DropDownStyle='DropDownList';$script:GameGovernorCpuCombo.BackColor=[System.Drawing.Color]::FromArgb(35,42,54);$script:GameGovernorCpuCombo.ForeColor=[System.Drawing.Color]::White
+[void]$script:GameGovernorCpuCombo.Items.AddRange([object[]]@('No cap','80%','60%','40%'));$script:GameGovernorCpuCombo.SelectedIndex=0
+$script:GameGovernorOptionsHint=New-Label 'Rules turn on after 3 high readings and restore after 4 low readings. A CPU cap can slow an app.' 330 129 700 30 8
+$script:GameGovernorOptionsHint.ForeColor=[System.Drawing.Color]::FromArgb(163,180,201)
+$script:GameGovernorOptionsGroup.Controls.AddRange([System.Windows.Forms.Control[]]@($script:GameGovernorGpuLabel,$script:GameGovernorGpuCombo,$script:GameGovernorPowerLabel,$script:GameGovernorPowerCombo,$script:GameGovernorAcOnlyCheck,$script:GameGovernorRaisePriorityCheck,$script:GameGovernorLowerPriorityCheck,$script:GameGovernorEcoCheck,$script:GameGovernorMemoryCheck,$script:GameGovernorAdaptiveCheck,$script:GameGovernorCpuLabel,$script:GameGovernorCpuCombo,$script:GameGovernorOptionsHint))
+$script:GameGovernorBackgroundGroup=New-Object System.Windows.Forms.GroupBox
+$script:GameGovernorBackgroundGroup.Text='3. Choose background apps to manage';$script:GameGovernorBackgroundGroup.ForeColor=[System.Drawing.Color]::FromArgb(232,240,251);$script:GameGovernorBackgroundGroup.BackColor=[System.Drawing.Color]::FromArgb(22,26,34)
+$script:GameGovernorRefreshButton=New-Button 'Refresh app list' 0 0 145
+$script:GameGovernorBackgroundList=New-Object System.Windows.Forms.ListView
+$script:GameGovernorBackgroundList.View='Details';$script:GameGovernorBackgroundList.CheckBoxes=$true;$script:GameGovernorBackgroundList.FullRowSelect=$true;$script:GameGovernorBackgroundList.GridLines=$true
+$script:GameGovernorBackgroundList.BackColor=[System.Drawing.Color]::FromArgb(29,35,46);$script:GameGovernorBackgroundList.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
+[void]$script:GameGovernorBackgroundList.Columns.Add('Running app',330);[void]$script:GameGovernorBackgroundList.Columns.Add('PID',80);[void]$script:GameGovernorBackgroundList.Columns.Add('Location',500)
+$script:GameGovernorBackgroundHint=New-Label 'Click Refresh to list eligible apps. Only checked user apps are changed; no apps are force-closed.' 0 0 850 22 9
+$script:GameGovernorBackgroundHint.ForeColor=[System.Drawing.Color]::FromArgb(163,180,201)
+$script:GameGovernorBackgroundGroup.Controls.AddRange([System.Windows.Forms.Control[]]@($script:GameGovernorRefreshButton,$script:GameGovernorBackgroundList,$script:GameGovernorBackgroundHint))
+$script:GameGovernorSaveButton=New-Button 'Save game profile' 0 0 170
+$script:GameGovernorStartButton=New-Button 'Launch with profile' 0 0 190;$script:GameGovernorStartButton.BackColor=[System.Drawing.Color]::FromArgb(37,99,170)
+$script:GameGovernorRestoreButton=New-Button 'Restore session now' 0 0 180;$script:GameGovernorRestoreButton.Enabled=$false
+$gameGovernorTab.Controls.AddRange([System.Windows.Forms.Control[]]@($script:GameGovernorGameGroup,$script:GameGovernorOptionsGroup,$script:GameGovernorBackgroundGroup,$script:GameGovernorSaveButton,$script:GameGovernorStartButton,$script:GameGovernorRestoreButton))
+$script:GameGovernorMonitorStarted=$false;$script:GameGovernorMonitorProcessId=0;$script:ActiveGameGovernorSession=$null;$script:GameGovernorHighSamples=0;$script:GameGovernorLowSamples=0
+function Refresh-GameGovernorProcessList {
+  $selected=@{};foreach($row in $script:GameGovernorBackgroundList.Items){if($row.Checked){$selected[[string]$row.Tag.Name]=$true}}
+  $script:GameGovernorBackgroundList.BeginUpdate();$script:GameGovernorBackgroundList.Items.Clear()
+  $excluded=@('Idle','System','Registry','Secure System','csrss','wininit','services','lsass','smss','svchost','winlogon','fontdrvhost','dwm','audiodg','conhost','powershell','pwsh','Tweak-ybx')
+  foreach($process in @(Get-Process -ErrorAction SilentlyContinue | Sort-Object ProcessName,Id)) {
+    if($process.Id -eq $PID -or $excluded -contains [string]$process.ProcessName){continue}
+    $path='';try{$path=[string]$process.Path}catch{}
+    if(-not $path -or $path.StartsWith($env:WINDIR,[System.StringComparison]::OrdinalIgnoreCase)){continue}
+    $identity=Get-GameProcessIdentity ([int]$process.Id);if(-not $identity){continue}
+    $row=New-Object System.Windows.Forms.ListViewItem([string]$process.ProcessName);[void]$row.SubItems.Add([string]$process.Id);[void]$row.SubItems.Add($path);$row.Tag=$identity;$row.Checked=[bool]$selected[[string]$process.ProcessName];[void]$script:GameGovernorBackgroundList.Items.Add($row)
+  }
+  $script:GameGovernorBackgroundList.EndUpdate()
+}
+function Get-GameGovernorProfileFromControls {
+  $path=[Environment]::ExpandEnvironmentVariables($script:GameGovernorPathBox.Text.Trim())
+  if(Test-Path -LiteralPath $path -PathType Leaf){try{$path=(Resolve-Path -LiteralPath $path -ErrorAction Stop).ProviderPath}catch{}}
+  $selectedBackgrounds=@();foreach($row in $script:GameGovernorBackgroundList.Items){if($row.Checked){$selectedBackgrounds+=@([string]$row.Tag.Name)}}
+  $powerGuid='';if($script:GameGovernorPowerCombo.SelectedIndex -gt 0){$powerGuid=[string]$script:GameGovernorPowerPlans[$script:GameGovernorPowerCombo.SelectedIndex-1].Guid}
+  $cpuPercent=0;switch([string]$script:GameGovernorCpuCombo.SelectedItem){'80%'{$cpuPercent=80};'60%'{$cpuPercent=60};'40%'{$cpuPercent=40}}
+  return [pscustomobject]@{Path=$path;GpuChoice=[string]$script:GameGovernorGpuCombo.SelectedItem;PowerGuid=$powerGuid;PowerOnAcOnly=[bool]$script:GameGovernorAcOnlyCheck.Checked;RaiseGamePriority=[bool]$script:GameGovernorRaisePriorityCheck.Checked;LowerBackgroundPriority=[bool]$script:GameGovernorLowerPriorityCheck.Checked;EcoQoS=[bool]$script:GameGovernorEcoCheck.Checked;LowerMemoryPriority=[bool]$script:GameGovernorMemoryCheck.Checked;AdaptivePressureOnly=[bool]$script:GameGovernorAdaptiveCheck.Checked;CpuLimitPercent=$cpuPercent;BackgroundNames=@($selectedBackgrounds);UpdatedAt=(Get-Date).ToString('o')}
+}
+function Save-CurrentGameGovernorProfile {
+  $profile=Get-GameGovernorProfileFromControls
+  if(-not (Test-Path -LiteralPath $profile.Path -PathType Leaf)){Show-Notice 'Choose an existing game executable before saving this profile.' 'Game path required' 'Warning';return $false}
+  try{Save-GameProfile $profile;Set-Status 'Game profile saved locally.';return $true}catch{Show-Notice ('The game profile could not be saved. '+$_.Exception.Message) 'Profile save failed' 'Error';return $false}
+}
+function Reset-GameGovernorControls {
+  $script:GameGovernorGpuCombo.SelectedIndex=0;$script:GameGovernorPowerCombo.SelectedIndex=0;$script:GameGovernorAcOnlyCheck.Checked=$false;$script:GameGovernorRaisePriorityCheck.Checked=$false;$script:GameGovernorLowerPriorityCheck.Checked=$false;$script:GameGovernorEcoCheck.Checked=$false;$script:GameGovernorMemoryCheck.Checked=$false;$script:GameGovernorAdaptiveCheck.Checked=$true;$script:GameGovernorCpuCombo.SelectedIndex=0
+}
+function Load-GameGovernorProfile([string]$Path) {
+  Reset-GameGovernorControls
+  $profile=@(Get-GameProfiles | Where-Object {[string]::Equals([string]$_.Path,$Path,[System.StringComparison]::OrdinalIgnoreCase)} | Select-Object -First 1)
+  if(-not $profile.Count){Refresh-GameGovernorProcessList;return}
+  $profile=$profile[0];$gpuOptions=@('Keep current','Windows decides','Power saving','High performance');$gpuIndex=[array]::IndexOf($gpuOptions,[string]$profile.GpuChoice);if($gpuIndex -lt 0){$gpuIndex=0};$script:GameGovernorGpuCombo.SelectedIndex=$gpuIndex
+  $powerIndex=0;for($index=0;$index -lt $script:GameGovernorPowerPlans.Count;$index++){if([string]::Equals([string]$script:GameGovernorPowerPlans[$index].Guid,[string]$profile.PowerGuid,[System.StringComparison]::OrdinalIgnoreCase)){$powerIndex=$index+1;break}};$script:GameGovernorPowerCombo.SelectedIndex=$powerIndex
+  $script:GameGovernorAcOnlyCheck.Checked=[bool]$profile.PowerOnAcOnly;$script:GameGovernorRaisePriorityCheck.Checked=[bool]$profile.RaiseGamePriority;$script:GameGovernorLowerPriorityCheck.Checked=[bool]$profile.LowerBackgroundPriority;$script:GameGovernorEcoCheck.Checked=[bool]$profile.EcoQoS;$script:GameGovernorMemoryCheck.Checked=[bool]$profile.LowerMemoryPriority;$script:GameGovernorAdaptiveCheck.Checked=([bool]$profile.AdaptivePressureOnly)
+  switch([int]$profile.CpuLimitPercent){80{$script:GameGovernorCpuCombo.SelectedIndex=1};60{$script:GameGovernorCpuCombo.SelectedIndex=2};40{$script:GameGovernorCpuCombo.SelectedIndex=3}}
+  Refresh-GameGovernorProcessList;foreach($row in $script:GameGovernorBackgroundList.Items){$row.Checked=(@($profile.BackgroundNames) -contains [string]$row.Tag.Name)}
+}
+function Start-GameGovernorSession {
+  if($script:ActiveGameGovernorSession){Show-Notice 'A managed game session is already active. Restore it before starting another.' 'Session already active' 'Warning';return}
+  $profile=Get-GameGovernorProfileFromControls
+  if(-not (Test-Path -LiteralPath $profile.Path -PathType Leaf)){Show-Notice 'Choose an existing game executable first.' 'Game path required' 'Warning';return}
+  if(-not (Confirm-Action 'Launch game with this profile' 'The selected game preference and power plan may change temporarily. Checked background apps may receive lower priority, efficiency mode, lower memory priority, or a CPU cap. Saved values will be restored when the game exits.')){return}
+  $originalPower=Get-ActiveGamePowerGuid;$gpuPreference=-1
+  switch($profile.GpuChoice){'Windows decides'{$gpuPreference=0};'Power saving'{$gpuPreference=1};'High performance'{$gpuPreference=2}}
+  $gpuSnapshot=$null;if($gpuPreference -ge 0){$gpuSnapshot=Get-GameGpuSnapshot $profile.Path}
+  $backgroundRecords=@();$backgroundCaptureIssues=@()
+  foreach($row in $script:GameGovernorBackgroundList.Items) {
+    if(-not $row.Checked){continue}
+    $record=New-GameProcessSnapshot $row.Tag 'background'
+    if($record) {
+      if($profile.CpuLimitPercent -gt 0){$record.JobName='Local\TweakYbx.GameGovernor.'+[guid]::NewGuid().ToString('N');$record.JobPercent=[int]$profile.CpuLimitPercent}
+      $backgroundRecords+=@($record)
+    } else {$backgroundCaptureIssues+=@($row.Text+': Process closed or access was denied before its settings could be saved.')}
+  }
+  $state=[pscustomobject]@{Schema=1;GamePath=$profile.Path;GameRecord=$null;BackgroundRecords=@($backgroundRecords);GpuSnapshot=$gpuSnapshot;OriginalPowerGuid=$originalPower;SelectedPowerGuid=$profile.PowerGuid;PowerPlanApplied=$false;PowerOnAcOnly=[bool]$profile.PowerOnAcOnly;RaiseGamePriority=[bool]$profile.RaiseGamePriority;LowerBackgroundPriority=[bool]$profile.LowerBackgroundPriority;EcoQoS=[bool]$profile.EcoQoS;LowerMemoryPriority=[bool]$profile.LowerMemoryPriority;AdaptivePressureOnly=[bool]$profile.AdaptivePressureOnly;CpuLimitPercent=[int]$profile.CpuLimitPercent;BackgroundApplied=$false;PressureIssues=@();CreatedAt=(Get-Date).ToString('o');RestoreIssues=@()}
+  try {
+    Save-GameProfile $profile
+    Save-GameSessionState $state
+    if($gpuPreference -ge 0){Set-GameGpuPreference $profile.Path $gpuPreference}
+    $applyPower=($profile.PowerGuid -and -not [string]::Equals($profile.PowerGuid,$originalPower,[System.StringComparison]::OrdinalIgnoreCase))
+    if($applyPower -and (-not $profile.PowerOnAcOnly -or (Get-GameAcPowerOnline))){$state.PowerPlanApplied=$true;Save-GameSessionState $state;if(-not (Set-GamePowerGuid $profile.PowerGuid)){throw 'Windows did not accept the selected power plan.'}}
+    $gameProcess=Start-Process -FilePath $profile.Path -PassThru -ErrorAction Stop
+    Start-Sleep -Milliseconds 300
+    $gameIdentity=Get-GameProcessIdentity ([int]$gameProcess.Id)
+    if(-not $gameIdentity){throw 'The game process ended before its session could be registered. Choose the actual game executable rather than a short-lived launcher.'}
+    $state.GameRecord=New-GameProcessSnapshot $gameIdentity 'game'
+    if(-not $state.GameRecord){throw 'The game started, but its original process settings could not be read; no process priorities were changed.'}
+    Save-GameSessionState $state
+    $results=@();$issues=@($backgroundCaptureIssues)
+    if($profile.RaiseGamePriority){$gameResult=Set-GameProcessProfile $state.GameRecord -Game -LowerPriority:$false -EcoQoS:$false -ProtectMemory:$false -CpuLimitPercent:0;if($gameResult.Applied.Count){$results+=@('Game priority raised one step')};$issues+=@($gameResult.Issues)}
+    if(-not $profile.AdaptivePressureOnly){$issues+=@(Apply-GameGovernorBackground $state);$state.BackgroundApplied=($state.BackgroundRecords.Count -gt 0)}
+    Save-GameSessionState $state;$script:ActiveGameGovernorSession=$state;$script:GameGovernorStartButton.Enabled=$false;$script:GameGovernorRestoreButton.Enabled=$true
+    $script:GameGovernorMonitorStarted=Start-GameGovernorMonitor
+    if($script:GameGovernorMonitorStarted){$monitorText='A background monitor will restore this session when the game closes, even if Tweak ybx exits.'}else{$monitorText='The background monitor did not start. Keep Tweak ybx open so it can watch for the game to close.'}
+    $script:GameGovernorStatusLabel.Text=('Running {0}. {1}' -f [IO.Path]::GetFileNameWithoutExtension($profile.Path),$monitorText)
+    if($profile.AdaptivePressureOnly){$script:GameGovernorHighSamples=0;$script:GameGovernorLowSamples=0;$script:GameGovernorStatusLabel.Text=('Running {0}. Background rules wait for CPU above 70% or RAM load above 85%.' -f [IO.Path]::GetFileNameWithoutExtension($profile.Path))}
+    Set-Status ('Game session started: '+[IO.Path]::GetFileNameWithoutExtension($profile.Path))
+    if($issues.Count){Show-Notice ((@($results)+@($issues | Where-Object {$_})) -join [Environment]::NewLine) 'Game session started with limitations' 'Warning'}
+  } catch {
+    $reason=$_.Exception.Message;try{[void](Restore-GameGovernorState $state -Quiet)}catch{}
+    $script:ActiveGameGovernorSession=$null;$script:GameGovernorStartButton.Enabled=$true;$script:GameGovernorRestoreButton.Enabled=$false
+    Show-Notice ('The game profile could not be fully started. Previous settings were restored where possible.'+[Environment]::NewLine+$reason) 'Game profile could not start' 'Error'
+  }
+}
+function Update-GameGovernorLayout {
+  if(-not $gameGovernorTab -or $gameGovernorTab.ClientSize.Width -lt 280){return}
+  $scale=1.0;if($script:AppZoom){$scale=$script:AppZoom/100.0};$margin=[int](22*$scale);$gap=[int](12*$scale);$available=[Math]::Max(230,$gameGovernorTab.ClientSize.Width-2*$margin-18);$narrow=$available -lt [int](790*$scale)
+  $script:GameGovernorTitle.Location=New-Object System.Drawing.Point($margin,[int](15*$scale));$script:GameGovernorTitle.Size=New-Object System.Drawing.Size($available,[int](34*$scale));$script:GameGovernorIntro.Location=New-Object System.Drawing.Point($margin,[int](50*$scale));$script:GameGovernorIntro.Size=New-Object System.Drawing.Size($available,[int](34*$scale))
+  $y=[int](88*$scale);$script:GameGovernorStatusCard.Bounds=New-Object System.Drawing.Rectangle($margin,$y,$available,[int](56*$scale));$script:GameGovernorStatusLabel.Bounds=New-Object System.Drawing.Rectangle([int](14*$scale),[int](7*$scale),($available-[int](28*$scale)),[int](42*$scale))
+  $y+=[int](66*$scale);$script:GameGovernorGameGroup.Bounds=New-Object System.Drawing.Rectangle($margin,$y,$available,[int](100*$scale));$inner=[int](14*$scale);$browseWidth=[int](160*$scale);$script:GameGovernorPathBox.Bounds=New-Object System.Drawing.Rectangle($inner,[int](25*$scale),[Math]::Max(100,$available-2*$inner-$browseWidth-$gap),[int](27*$scale));$script:GameGovernorBrowseButton.Bounds=New-Object System.Drawing.Rectangle(($available-$inner-$browseWidth),[int](23*$scale),$browseWidth,[int](32*$scale));$script:GameGovernorGameHint.Bounds=New-Object System.Drawing.Rectangle($inner,[int](59*$scale),($available-2*$inner),[int](26*$scale))
+  $y+=[int](110*$scale);$optionHeight=[int](186*$scale);if($narrow){$optionHeight=[int](334*$scale)};$script:GameGovernorOptionsGroup.Bounds=New-Object System.Drawing.Rectangle($margin,$y,$available,$optionHeight)
+  $labelWidth=[int](140*$scale);$comboWidth=[int](230*$scale);$left=$inner;$right=[int]($available/2+$gap/2)
+  if($narrow){$fieldWidth=[Math]::Max(90,$available-2*$inner-[int](130*$scale));$script:GameGovernorGpuLabel.Bounds=New-Object System.Drawing.Rectangle($left,[int](24*$scale),[int](125*$scale),[int](24*$scale));$script:GameGovernorGpuCombo.Bounds=New-Object System.Drawing.Rectangle(($left+[int](125*$scale)),[int](21*$scale),$fieldWidth,[int](27*$scale));$script:GameGovernorPowerLabel.Bounds=New-Object System.Drawing.Rectangle($left,[int](55*$scale),[int](125*$scale),[int](24*$scale));$script:GameGovernorPowerCombo.Bounds=New-Object System.Drawing.Rectangle(($left+[int](125*$scale)),[int](52*$scale),$fieldWidth,[int](27*$scale));$script:GameGovernorAcOnlyCheck.Location=New-Object System.Drawing.Point($left,[int](85*$scale));$script:GameGovernorRaisePriorityCheck.Location=New-Object System.Drawing.Point($left,[int](111*$scale));$script:GameGovernorLowerPriorityCheck.Location=New-Object System.Drawing.Point($left,[int](137*$scale));$script:GameGovernorEcoCheck.Location=New-Object System.Drawing.Point($left,[int](163*$scale));$script:GameGovernorMemoryCheck.Location=New-Object System.Drawing.Point($left,[int](189*$scale));$script:GameGovernorCpuLabel.Bounds=New-Object System.Drawing.Rectangle($left,[int](220*$scale),($available-2*$inner),[int](24*$scale));$script:GameGovernorCpuCombo.Bounds=New-Object System.Drawing.Rectangle($left,[int](245*$scale),[Math]::Min([int](140*$scale),($available-2*$inner)),[int](27*$scale));$script:GameGovernorAdaptiveCheck.Location=New-Object System.Drawing.Point($left,[int](275*$scale));$script:GameGovernorOptionsHint.Bounds=New-Object System.Drawing.Rectangle($left,[int](301*$scale),($available-2*$inner),[int](26*$scale))}
+  else{$half=[int][Math]::Floor(($available-3*$gap)/2);$right=[int]($available/2+$gap/2);$script:GameGovernorGpuLabel.Bounds=New-Object System.Drawing.Rectangle($left,[int](25*$scale),$labelWidth,[int](24*$scale));$script:GameGovernorGpuCombo.Bounds=New-Object System.Drawing.Rectangle(($left+$labelWidth),[int](22*$scale),[Math]::Max(90,[Math]::Min($comboWidth,$half-$labelWidth)),[int](28*$scale));$script:GameGovernorPowerLabel.Bounds=New-Object System.Drawing.Rectangle($left,[int](59*$scale),$labelWidth,[int](24*$scale));$script:GameGovernorPowerCombo.Bounds=New-Object System.Drawing.Rectangle(($left+$labelWidth),[int](56*$scale),[Math]::Max(90,[Math]::Min($comboWidth,$half-$labelWidth)),[int](28*$scale));$script:GameGovernorAcOnlyCheck.Location=New-Object System.Drawing.Point($right,[int](24*$scale));$script:GameGovernorRaisePriorityCheck.Location=New-Object System.Drawing.Point($left,[int](94*$scale));$script:GameGovernorLowerPriorityCheck.Location=New-Object System.Drawing.Point($right,[int](59*$scale));$script:GameGovernorEcoCheck.Location=New-Object System.Drawing.Point($left,[int](59*$scale));$script:GameGovernorMemoryCheck.Location=New-Object System.Drawing.Point($right,[int](94*$scale));$script:GameGovernorCpuLabel.Bounds=New-Object System.Drawing.Rectangle($left,[int](129*$scale),[int](218*$scale),[int](24*$scale));$script:GameGovernorCpuCombo.Bounds=New-Object System.Drawing.Rectangle(($left+[int](220*$scale)),[int](126*$scale),[int](95*$scale),[int](28*$scale));$script:GameGovernorAdaptiveCheck.Location=New-Object System.Drawing.Point($right,[int](129*$scale));$script:GameGovernorOptionsHint.Bounds=New-Object System.Drawing.Rectangle($left,[int](157*$scale),($available-2*$inner),[int](24*$scale))}
+  $y+=$optionHeight+[int](10*$scale);$listHeight=[int](205*$scale);$groupHeight=$listHeight+[int](95*$scale);$script:GameGovernorBackgroundGroup.Bounds=New-Object System.Drawing.Rectangle($margin,$y,$available,$groupHeight)
+  $script:GameGovernorRefreshButton.Bounds=New-Object System.Drawing.Rectangle($inner,[int](23*$scale),[int](145*$scale),[int](31*$scale));$script:GameGovernorBackgroundList.Bounds=New-Object System.Drawing.Rectangle($inner,[int](60*$scale),($available-2*$inner),$listHeight);$script:GameGovernorBackgroundHint.Bounds=New-Object System.Drawing.Rectangle($inner,([int](64*$scale)+$listHeight),($available-2*$inner),[int](24*$scale))
+  $y+=$groupHeight+[int](12*$scale);$buttonHeight=[int](38*$scale);$script:GameGovernorSaveButton.Bounds=New-Object System.Drawing.Rectangle($margin,$y,[int](170*$scale),$buttonHeight);$script:GameGovernorStartButton.Bounds=New-Object System.Drawing.Rectangle(($margin+[int](182*$scale)),$y,[int](190*$scale),$buttonHeight);$script:GameGovernorRestoreButton.Bounds=New-Object System.Drawing.Rectangle(($margin+[int](384*$scale)),$y,[int](180*$scale),$buttonHeight)
+  $script:GameGovernorBackgroundList.Columns[0].Width=[int](280*$scale);$script:GameGovernorBackgroundList.Columns[1].Width=[int](70*$scale);$script:GameGovernorBackgroundList.Columns[2].Width=[Math]::Max(120,$available-2*$inner-[int](350*$scale))
+}
+$gameGovernorTab.Add_SizeChanged({Update-GameGovernorLayout});Update-GameGovernorLayout
+$script:GameGovernorBrowseButton.Add_Click({$dialog=New-Object System.Windows.Forms.OpenFileDialog;$dialog.Filter='Game executable (*.exe)|*.exe|All files (*.*)|*.*';$dialog.Title='Choose the game executable';try{if($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){$script:GameGovernorPathBox.Text=$dialog.FileName;Load-GameGovernorProfile $dialog.FileName}}finally{$dialog.Dispose()}})
+$script:GameGovernorRefreshButton.Add_Click({Refresh-GameGovernorProcessList;Set-Status 'Running user apps refreshed for Game Governor.'})
+$script:GameGovernorSaveButton.Add_Click({[void](Save-CurrentGameGovernorProfile)})
+$script:GameGovernorStartButton.Add_Click({Start-GameGovernorSession})
+$script:GameGovernorRestoreButton.Add_Click({if($script:ActiveGameGovernorSession){[void](Restore-GameGovernorState $script:ActiveGameGovernorSession)}elseif(Test-Path -LiteralPath $script:GameSessionFile){try{$state=Get-Content -LiteralPath $script:GameSessionFile -Raw | ConvertFrom-Json;[void](Restore-GameGovernorState $state)}catch{Show-Notice ('Saved session could not be restored. '+$_.Exception.Message) 'Restore failed' 'Error'}}})
+$script:GameGovernorTimer=New-Object System.Windows.Forms.Timer;$script:GameGovernorTimer.Interval=2000
+$script:GameGovernorTimer.Add_Tick({
+  if($script:GameGovernorMonitorStarted -and -not (Test-Path -LiteralPath $script:GameSessionFile)) {
+    $script:GameGovernorTimer.Stop();$script:ActiveGameGovernorSession=$null;$script:GameGovernorMonitorStarted=$false;$script:GameGovernorMonitorProcessId=0
+    $script:GameGovernorStartButton.Enabled=$true;$script:GameGovernorRestoreButton.Enabled=$false;$script:GameGovernorStatusLabel.Text='The game ended. Previous session settings were restored.';Set-Status 'Game session restored automatically.'
+  } elseif($script:GameGovernorMonitorStarted -and -not (Test-GameGovernorMonitorRunning)) {
+    $script:GameGovernorMonitorStarted=$false;$script:GameGovernorMonitorProcessId=0;$script:GameGovernorStatusLabel.Text='Background monitor stopped. Tweak ybx is watching for the game to close.'
+  } elseif($script:GameGovernorMonitorStarted -and (Test-Path -LiteralPath $script:GameSessionFile)) {
+    try {
+      $liveState=Get-Content -LiteralPath $script:GameSessionFile -Raw | ConvertFrom-Json -ErrorAction Stop
+      $gameName=[IO.Path]::GetFileNameWithoutExtension([string]$liveState.GamePath)
+      if([bool]$liveState.BackgroundApplied){$liveStatus='Selected background rules are active for {0}.' -f $gameName}
+      elseif([bool]$liveState.AdaptivePressureOnly){$liveStatus='Watching CPU and RAM load for {0}; selected rules are currently waiting.' -f $gameName}
+      else{$liveStatus='Game session is active for {0}. Previous settings will be restored when it closes.' -f $gameName}
+      if(@($liveState.PressureIssues).Count){$liveStatus+=' One or more selected app rules may need review.'}
+      if($script:GameGovernorStatusLabel.Text -ne $liveStatus){$script:GameGovernorStatusLabel.Text=$liveStatus}
+    } catch {}
+  }
+  if(-not $script:GameGovernorMonitorStarted -and $script:ActiveGameGovernorSession) {
+    if(-not (Test-GameProcessIdentity $script:ActiveGameGovernorSession.GameRecord)){[void](Restore-GameGovernorState $script:ActiveGameGovernorSession -Quiet)}else{Update-GameGovernorPressure $script:ActiveGameGovernorSession}
+  }
+})
+$performanceTab=New-Tab 'Performance'
 $performanceTab.AutoScroll=$true
 $performanceTab.Controls.Add((New-Label 'Measure a real workload, compare it with your own earlier capture, and find heavy background processes.' 22 16 1050 30 11))
 $performanceTab.Controls.Add((New-Label 'Profiles are labels only. Proof workflow: capture a baseline, try one tweak batch, capture the same profile within 60 seconds, then Keep or Undo in Tweaks.' 22 44 1050 24 9))
@@ -1869,12 +2519,12 @@ $script:PerformanceConflictButton=New-Button 'Scan overlays' 498 80 165
 $script:PerformanceTabStatus=New-Label 'Choose a profile, start the workload, then capture for 15 seconds.' 680 84 390 38 9
 $script:PerformanceTabStatus.ForeColor=[System.Drawing.Color]::FromArgb(163,180,201)
 $performanceTab.Controls.AddRange([System.Windows.Forms.Control[]]@($script:PerformanceProfile,$script:PerformanceCaptureButton,$script:PerformanceConflictButton,$script:PerformanceTabStatus))
-function New-PerformanceCard([string]$Caption,[string]$Initial,[System.Drawing.Color]$Accent) {
+function New-PerformanceCard([string]$CaptionText,[string]$Initial,[System.Drawing.Color]$Accent) {
   $panel=New-Object System.Windows.Forms.Panel;$panel.BackColor=[System.Drawing.Color]::FromArgb(31,39,52);$panel.Height=94
   $panel.Add_Paint({param($sender,$eventArgs)$pen=New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(51,67,88),1);try{$eventArgs.Graphics.DrawRectangle($pen,0,0,($sender.ClientSize.Width-1),($sender.ClientSize.Height-1))}finally{$pen.Dispose()}})
-  $caption=New-Label $Caption 15 11 320 20 9;$caption.ForeColor=[System.Drawing.Color]::FromArgb(158,180,207)
+  $captionLabel=New-Label $CaptionText 15 11 320 20 9;$captionLabel.ForeColor=[System.Drawing.Color]::FromArgb(158,180,207)
   $value=New-Label $Initial 15 35 320 47 13;$value.ForeColor=$Accent
-  $panel.Controls.AddRange([System.Windows.Forms.Control[]]@($caption,$value));return @{Panel=$panel;Caption=$caption;Value=$value}
+  $panel.Controls.AddRange([System.Windows.Forms.Control[]]@($captionLabel,$value));return @{Panel=$panel;Caption=$captionLabel;Value=$value}
 }
 $script:PerformanceCpuCard=New-PerformanceCard 'CPU use during capture' 'Not measured yet' ([System.Drawing.Color]::FromArgb(108,178,255))
 $script:PerformanceMemoryCard=New-PerformanceCard 'System memory load' 'Not measured yet' ([System.Drawing.Color]::FromArgb(113,211,190))
@@ -2064,6 +2714,7 @@ $script:Form.Add_FormClosed({if($script:InstallLayoutTimer){$script:InstallLayou
 $installTab.Add_SizeChanged({Request-InstallPageLayout})
 $script:Form.Add_SizeChanged({Request-InstallPageLayout})
 $script:Form.Add_Shown({$null=$script:Form.BeginInvoke([Action]{Update-InstallPageLayout})})
+$script:Form.Add_Shown({Register-DarkScrollbarHosts $script:Form;Sync-DarkScrollbars;$script:DarkScrollbarTimer.Start()})
 $script:CatalogCategoryButtons=@{}
 $script:CatalogCategories=@('All','Browsers','Communications','Development','Document','Games','Microsoft Tools','Microsoft AI','Multimedia Tools','Pro Tools','Selfhosted Tools','Utilities')
 foreach($category in $script:CatalogCategories) {
@@ -2823,6 +3474,10 @@ Update-SystemPageLayout
 Update-InstallPageLayout
 $script:AppZoomMetrics=New-Object System.Collections.ArrayList
 foreach($page in $script:TabPages){$page.AutoScroll=$true;if($page -eq $installTab){$page.AutoScrollPosition=New-Object System.Drawing.Point(0,0);$page.HorizontalScroll.Enabled=$false};Save-AppZoomMetrics $page}
+$script:DarkScrollbarTimer=New-Object System.Windows.Forms.Timer
+$script:DarkScrollbarTimer.Interval=120
+$script:DarkScrollbarTimer.Add_Tick({Sync-DarkScrollbars})
+$script:Form.Add_FormClosed({if($script:GameGovernorTimer){$script:GameGovernorTimer.Stop();$script:GameGovernorTimer.Dispose()};if($script:DarkScrollbarTimer){$script:DarkScrollbarTimer.Stop();$script:DarkScrollbarTimer.Dispose()}})
 
 if($ApplyOnStart) { Apply-Tweaks @($ApplyOnStart -split ','); exit }
 if($ApplyMpo) { Apply-MpoSetting $ApplyMpo; exit }
@@ -2841,4 +3496,5 @@ Refresh-AppList
 Refresh-StartupList
 Update-Dashboard
 Recover-PendingSafetyFuse
+$script:Form.Add_Shown({Restore-PendingGameGovernorSession;$script:GameGovernorTimer.Start()})
 [void]$script:Form.ShowDialog()
