@@ -11,6 +11,11 @@ The screenshots are grouped in one gallery. Click any image to view it larger.
 <table>
   <tr>
     <td align="center"><a href="docs/images/overview.png"><img src="docs/images/overview.png" width="300" alt="Overview page"></a><br>Overview</td>
+    <td align="center"><a href="docs/images/game-governor-profile.png"><img src="docs/images/game-governor-profile.png" width="300" alt="Game Governor profile"></a><br>Game Governor — profile</td>
+    <td align="center"><a href="docs/images/game-governor-session.png"><img src="docs/images/game-governor-session.png" width="300" alt="Game Governor session and Crash Detective"></a><br>Game Governor — session</td>
+  </tr>
+  <tr>
+    <td align="center"><a href="docs/images/performance.png"><img src="docs/images/performance.png" width="300" alt="Performance Lab"></a><br>Performance Lab</td>
     <td align="center"><a href="docs/images/install.png"><img src="docs/images/install.png" width="300" alt="Install page"></a><br>Install</td>
     <td align="center"><a href="docs/images/tweaks.png"><img src="docs/images/tweaks.png" width="300" alt="Tweaks page"></a><br>Tweaks</td>
   </tr>
