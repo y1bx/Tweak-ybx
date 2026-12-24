@@ -2,8 +2,10 @@ param([string]$ApplyOnStart, [switch]$RestoreOnStart, [switch]$RestoreGamingSetu
 
 $ErrorActionPreference = 'Stop'
 # Update these values for each published app release.
-$script:AppVersion = '1.0.58'
+$script:AppVersion = '1.0.59'
 $script:ReleaseHighlights = @(
+  'Crash Detective reports game exits and nearby Windows events',
+  'Local game-session CPU and memory pressure summaries',
   'Game Governor with per-game reversible resource profiles',
   'Per-process CPU caps, EcoQoS, and memory-priority controls',
   'Automatic recovery when a managed game closes or the app restarts',
@@ -64,6 +66,7 @@ $script:ChangeHistoryFile = Join-Path $script:StateDir 'change-history.json'
 $script:PerformanceHistoryFile = Join-Path $script:StateDir 'performance-sessions.json'
 $script:GameProfilesFile = Join-Path $script:StateDir 'game-profiles.json'
 $script:GameSessionFile = Join-Path $script:StateDir 'active-game-session.json'
+$script:GameDiagnosticsFile = Join-Path $script:StateDir 'game-diagnostics.json'
 $script:SafetyFuseFile = Join-Path $script:StateDir 'pending-tweak-trial.json'
 $script:Items = @(
   @{Key='Transparency'; Name='Disable transparency'; Description='Turns off transparent surfaces in Windows. Small visual change with little impact.'},
@@ -208,6 +211,76 @@ function Save-GameSessionState($State) {
   try {ConvertTo-Json -InputObject $State -Depth 10 | Set-Content -LiteralPath $temporaryPath -Encoding UTF8;Move-Item -LiteralPath $temporaryPath -Destination $script:GameSessionFile -Force -ErrorAction Stop}
   finally {if(Test-Path -LiteralPath $temporaryPath){Remove-Item -LiteralPath $temporaryPath -Force -ErrorAction SilentlyContinue}}
 }
+function Get-GameDiagnosticReports {
+  if(-not (Test-Path -LiteralPath $script:GameDiagnosticsFile)){return @()}
+  try {$parsed=Get-Content -LiteralPath $script:GameDiagnosticsFile -Raw | ConvertFrom-Json -ErrorAction Stop;if($parsed -is [array]){foreach($report in $parsed){Write-Output $report};return};if($null -ne $parsed){return $parsed};return @()} catch {return @()}
+}
+function Initialize-GameDiagnosticState($State) {
+  if(-not $State){return $null}
+  if(-not $State.PSObject.Properties['SessionId']){$State | Add-Member -NotePropertyName SessionId -NotePropertyValue ([guid]::NewGuid().ToString('N')) -Force}
+  if(-not $State.PSObject.Properties['ExitCodeAvailable']){$State | Add-Member -NotePropertyName ExitCodeAvailable -NotePropertyValue $false -Force}
+  if(-not $State.PSObject.Properties['ExitCode']){$State | Add-Member -NotePropertyName ExitCode -NotePropertyValue $null -Force}
+  if(-not $State.PSObject.Properties['EndedAt']){$State | Add-Member -NotePropertyName EndedAt -NotePropertyValue '' -Force}
+  if(-not $State.PSObject.Properties['PeakSystemCpuPercent']){$State | Add-Member -NotePropertyName PeakSystemCpuPercent -NotePropertyValue -1.0 -Force}
+  if(-not $State.PSObject.Properties['PeakMemoryLoadPercent']){$State | Add-Member -NotePropertyName PeakMemoryLoadPercent -NotePropertyValue -1 -Force}
+  if(-not $State.PSObject.Properties['DiagnosticSampleCount']){$State | Add-Member -NotePropertyName DiagnosticSampleCount -NotePropertyValue 0 -Force}
+  return $State
+}
+function Add-GameDiagnosticSample($State,[double]$CpuPercent,[int]$MemoryLoadPercent) {
+  if(-not $State){return}
+  [void](Initialize-GameDiagnosticState $State)
+  if($CpuPercent -ge 0){$State.PeakSystemCpuPercent=[Math]::Max([double]$State.PeakSystemCpuPercent,$CpuPercent)}
+  if($MemoryLoadPercent -ge 0){$State.PeakMemoryLoadPercent=[Math]::Max([int]$State.PeakMemoryLoadPercent,$MemoryLoadPercent)}
+  if($CpuPercent -ge 0 -or $MemoryLoadPercent -ge 0){$State.DiagnosticSampleCount=[int]$State.DiagnosticSampleCount+1}
+}
+function Get-GameDiagnosticEventSummary([string]$GamePath,[datetime]$StartedAt,[datetime]$EndedAt) {
+  $appErrors=@();$driverResets=@();$memoryWarnings=@();$gameExe=[IO.Path]::GetFileName($GamePath);$gameName=[IO.Path]::GetFileNameWithoutExtension($GamePath)
+  if($StartedAt -eq [datetime]::MinValue){$StartedAt=$EndedAt.AddHours(-2)}
+  $queryEnd=$EndedAt.AddMinutes(2);if($queryEnd -gt (Get-Date).AddMinutes(1)){$queryEnd=(Get-Date).AddMinutes(1)}
+  try {
+    $applicationEvents=@(Get-WinEvent -FilterHashtable @{LogName='Application';Id=@(1000,1001);StartTime=$StartedAt;EndTime=$queryEnd} -MaxEvents 200 -ErrorAction Stop)
+    foreach($event in $applicationEvents) {
+      $message=[string]$event.Message
+      if(($gameExe -and $message.IndexOf($gameExe,[System.StringComparison]::OrdinalIgnoreCase) -ge 0) -or ($gameName -and $message.IndexOf($gameName,[System.StringComparison]::OrdinalIgnoreCase) -ge 0)){$appErrors+=@([pscustomobject]@{Id=[int]$event.Id;TimeCreated=$event.TimeCreated.ToString('o')})}
+    }
+  } catch {}
+  try {
+    $systemEvents=@(Get-WinEvent -FilterHashtable @{LogName='System';Id=@(4101,2004);StartTime=$StartedAt;EndTime=$queryEnd} -MaxEvents 200 -ErrorAction Stop)
+    foreach($event in $systemEvents) {
+      if([int]$event.Id -eq 4101){$driverResets+=@([pscustomobject]@{Id=4101;TimeCreated=$event.TimeCreated.ToString('o')})}
+      elseif([int]$event.Id -eq 2004){$memoryWarnings+=@([pscustomobject]@{Id=2004;TimeCreated=$event.TimeCreated.ToString('o')})}
+    }
+  } catch {}
+  return [pscustomobject]@{ApplicationErrors=@($appErrors);DisplayDriverResets=@($driverResets);MemoryPressureEvents=@($memoryWarnings)}
+}
+function Save-GameDiagnosticReport($State) {
+  if(-not $State){return $null}
+  [void](Initialize-GameDiagnosticState $State)
+  $sessionId=[string]$State.SessionId;if(-not $sessionId){$sessionId=[guid]::NewGuid().ToString('N');$State.SessionId=$sessionId}
+  $existing=@(Get-GameDiagnosticReports | Where-Object {[string]$_.SessionId -eq $sessionId} | Select-Object -First 1)
+  if($existing.Count){return $existing[0]}
+  $endedAt=Get-Date;if($State.EndedAt){try{$endedAt=[datetime]$State.EndedAt}catch{}}
+  $startedAt=[datetime]::MinValue;if($State.CreatedAt){try{$startedAt=[datetime]$State.CreatedAt}catch{}}
+  $events=Get-GameDiagnosticEventSummary ([string]$State.GamePath) $startedAt $endedAt
+  $findings=@();$summary='Game session ended; no matching Windows crash event was found.'
+  if([bool]$State.ExitCodeAvailable) {
+    $exitCode=[int]$State.ExitCode;$exitHex=([BitConverter]::ToUInt32([BitConverter]::GetBytes($exitCode),0)).ToString('X8')
+    if($exitCode -eq 0){$findings+=@('The game process returned exit code 0. This does not rule out a game-specific kick or an error that was not written to Windows logs.')}
+    else{$findings+=@(('The game process returned exit code {0} (0x{1}). A nonzero code is a clue, not a diagnosis by itself.' -f $exitCode,$exitHex));$summary='The game returned a nonzero process exit code.'}
+  } else {$findings+=@('The game exit code was unavailable when the session ended.')}
+  if($events.ApplicationErrors.Count){$ids=@($events.ApplicationErrors | ForEach-Object {[string]$_.Id} | Select-Object -Unique);$findings+=@(('Windows recorded a matching application error/report (event {0}) near this session.' -f ($ids -join ', ')));$summary='Windows logged an application error for this game near the session.'}
+  if($events.DisplayDriverResets.Count){$findings+=@('Windows recorded a display driver recovery (System event 4101) near the session. This can point to a graphics driver or GPU stability issue, but does not prove the cause.');if($summary -like 'Game session ended*'){$summary='A display driver recovery was logged near this session.'}}
+  if($events.MemoryPressureEvents.Count){$findings+=@('Windows recorded a resource exhaustion warning (System event 2004) near the session. Review memory pressure and the processes named in Event Viewer.');if($summary -like 'Game session ended*'){$summary='Windows logged a resource exhaustion warning near this session.'}}
+  if(-not $events.ApplicationErrors.Count -and -not $events.DisplayDriverResets.Count -and -not $events.MemoryPressureEvents.Count){$findings+=@('No matching application crash, display driver recovery, or resource exhaustion events were found in the searched Windows logs. This cannot rule out a game kick or an issue recorded only by the game.')}
+  if([double]$State.PeakSystemCpuPercent -ge 0){$findings+=@(('Peak system CPU load observed: {0:N0}%.' -f [double]$State.PeakSystemCpuPercent))}else{$findings+=@('System CPU load was unavailable for this session.')}
+  if([int]$State.PeakMemoryLoadPercent -ge 0){$findings+=@(('Peak system memory load observed: {0}%.' -f [int]$State.PeakMemoryLoadPercent))}else{$findings+=@('System memory load was unavailable for this session.')}
+  if(@($State.RestoreIssues).Count){$findings+=@(('Some session settings need manual restore review: {0}' -f (@($State.RestoreIssues) -join '; ')))}
+  $report=[pscustomobject]@{Schema=1;SessionId=$sessionId;GameName=[IO.Path]::GetFileNameWithoutExtension([string]$State.GamePath);StartedAt=$(if($startedAt -eq [datetime]::MinValue){''}else{$startedAt.ToString('o')});EndedAt=$endedAt.ToString('o');ExitCodeAvailable=[bool]$State.ExitCodeAvailable;ExitCode=$(if([bool]$State.ExitCodeAvailable){[int]$State.ExitCode}else{$null});PeakSystemCpuPercent=$(if([double]$State.PeakSystemCpuPercent -ge 0){[Math]::Round([double]$State.PeakSystemCpuPercent,0)}else{$null});PeakMemoryLoadPercent=$(if([int]$State.PeakMemoryLoadPercent -ge 0){[int]$State.PeakMemoryLoadPercent}else{$null});EventIds=@(@($events.ApplicationErrors)+@($events.DisplayDriverResets)+@($events.MemoryPressureEvents) | ForEach-Object {[int]$_.Id} | Select-Object -Unique);Summary=$summary;Findings=@($findings)}
+  $reports=@($report)+(Get-GameDiagnosticReports | Where-Object {[string]$_.SessionId -ne $sessionId});$reports=@($reports | Sort-Object {[datetime]$_.EndedAt} -Descending | Select-Object -First 50)
+  New-Item -ItemType Directory -Path $script:StateDir -Force | Out-Null;$temporaryPath=$script:GameDiagnosticsFile+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+  try {ConvertTo-Json -InputObject @($reports) -Depth 8 | Set-Content -LiteralPath $temporaryPath -Encoding UTF8;Move-Item -LiteralPath $temporaryPath -Destination $script:GameDiagnosticsFile -Force -ErrorAction Stop} finally {if(Test-Path -LiteralPath $temporaryPath){Remove-Item -LiteralPath $temporaryPath -Force -ErrorAction SilentlyContinue}}
+  return $report
+}
 function Get-GamePowerPlans {
   $plans=@();$output=& powercfg.exe /list 2>$null
   foreach($line in @($output)) {
@@ -316,10 +389,10 @@ function Restore-GameGovernorBackground($State) {
   foreach($record in @($State.BackgroundRecords)) {if($record){$issues+=@(Clear-GameCpuJob $record);$issues+=@(Restore-GameProcessRecord $record)}}
   return @($issues)
 }
-function Update-GameGovernorPressure([object]$State) {
+function Update-GameGovernorPressure([object]$State,[double]$Cpu=-2,[int]$Memory=-2) {
   if(-not $State -or -not [bool]$State.AdaptivePressureOnly){return}
-  $cpu=[TweakYbx.NativeGame]::GetSystemCpuPercent()
-  $memory=[TweakYbx.NativeGame]::GetMemoryLoadPercent();$high=($cpu -ge 70 -or $memory -ge 85);$low=(($cpu -ge 0 -and $cpu -le 50) -and ($memory -lt 0 -or $memory -le 75))
+  if($Cpu -eq -2 -and $Memory -eq -2){$Cpu=[TweakYbx.NativeGame]::GetSystemCpuPercent();$Memory=[TweakYbx.NativeGame]::GetMemoryLoadPercent()}
+  $high=($Cpu -ge 70 -or $Memory -ge 85);$low=(($Cpu -ge 0 -and $Cpu -le 50) -and ($Memory -lt 0 -or $Memory -le 75))
   if($high){$script:GameGovernorHighSamples++;$script:GameGovernorLowSamples=0}elseif($low){$script:GameGovernorLowSamples++;$script:GameGovernorHighSamples=0}else{$script:GameGovernorHighSamples=0;$script:GameGovernorLowSamples=0}
   if(-not [bool]$State.BackgroundApplied -and $script:GameGovernorHighSamples -ge 3){$issues=Apply-GameGovernorBackground $State;$State.BackgroundApplied=$true;$State.PressureIssues=@($issues);try{Save-GameSessionState $State}catch{};$script:GameGovernorHighSamples=0;if($script:GameGovernorStatusLabel){$script:GameGovernorStatusLabel.Text='High CPU or memory load persisted. Selected background rules are active until load eases.'}}
   if([bool]$State.BackgroundApplied -and $script:GameGovernorLowSamples -ge 4){$issues=Restore-GameGovernorBackground $State;if($issues.Count -eq 0){$State.BackgroundApplied=$false;$State.PressureIssues=@();try{Save-GameSessionState $State}catch{};if($script:GameGovernorStatusLabel){$script:GameGovernorStatusLabel.Text='System load eased. Background app settings were restored; the game session is still active.'}};$script:GameGovernorLowSamples=0}
@@ -353,7 +426,7 @@ function Restore-GameGovernorState($State,[switch]$Quiet) {
   if([bool]$State.PowerPlanApplied -and $State.OriginalPowerGuid){try{if(-not (Set-GamePowerGuid ([string]$State.OriginalPowerGuid))){$issues+=@('Previous power plan could not be restored.')}}catch{$issues+=@('Previous power plan restore failed: '+$_.Exception.Message)}}
   if($issues.Count -eq 0) {
     if(Test-Path -LiteralPath $script:GameSessionFile){Remove-Item -LiteralPath $script:GameSessionFile -Force -ErrorAction Stop}
-    $script:ActiveGameGovernorSession=$null;$script:GameGovernorMonitorStarted=$false;$script:GameGovernorMonitorProcessId=0
+    $script:ActiveGameGovernorSession=$null;$script:ActiveGameProcess=$null;$script:GameGovernorMonitorStarted=$false;$script:GameGovernorMonitorProcessId=0
     if($script:GameGovernorStatusLabel){$script:GameGovernorStatusLabel.Text='Session ended. Saved process, GPU, and power settings were restored.'}
     if($script:GameGovernorStartButton){$script:GameGovernorStartButton.Enabled=$true};if($script:GameGovernorRestoreButton){$script:GameGovernorRestoreButton.Enabled=$false}
     if(-not $Quiet){Set-Status 'Game session ended and previous settings were restored.'}
@@ -397,11 +470,12 @@ function Save-GameProfile($Profile) {
 function Restore-PendingGameGovernorSession {
   if(-not (Test-Path -LiteralPath $script:GameSessionFile)){return}
   try {
-    $state=Get-Content -LiteralPath $script:GameSessionFile -Raw | ConvertFrom-Json -ErrorAction Stop
+    $state=Get-Content -LiteralPath $script:GameSessionFile -Raw | ConvertFrom-Json -ErrorAction Stop;[void](Initialize-GameDiagnosticState $state)
     if(-not $state.GameRecord -and -not $state.BackgroundRecords -and -not $state.GpuSnapshot -and -not $state.OriginalPowerGuid){Remove-Item -LiteralPath $script:GameSessionFile -Force;return}
     $script:ActiveGameGovernorSession=$state
     $gameStillRunning=$false;if($state.GameRecord){$gameStillRunning=Test-GameProcessIdentity $state.GameRecord}
-    if(-not $gameStillRunning){[void](Restore-GameGovernorState $state -Quiet);return}
+    if(-not $gameStillRunning){if($state.GameRecord){$state.EndedAt=(Get-Date).ToString('o');$state.ExitCodeAvailable=$false;$state.ExitCode=$null};[void](Restore-GameGovernorState $state -Quiet);if($state.GameRecord){try{[void](Save-GameDiagnosticReport $state)}catch{}};if($script:GameDiagnosticList){Refresh-GameDiagnosticList};return}
+    if($state.GameRecord){$identity=Get-GameProcessIdentity ([int]$state.GameRecord.ProcessId);if($identity -and [long]$identity.StartTicks -eq [long]$state.GameRecord.StartTicks){$script:ActiveGameProcess=$identity.Process}}
     if($script:GameGovernorStartButton){$script:GameGovernorStartButton.Enabled=$false};if($script:GameGovernorRestoreButton){$script:GameGovernorRestoreButton.Enabled=$true}
     if($script:GameGovernorStatusLabel){$script:GameGovernorStatusLabel.Text=('Recovered active session for {0}. A background monitor will restore it when the game closes.' -f [IO.Path]::GetFileNameWithoutExtension([string]$state.GamePath))}
     $script:GameGovernorMonitorStarted=Start-GameGovernorMonitor
@@ -481,11 +555,14 @@ namespace TweakYbx {
 if($MonitorGameSession) {
   try {
     if(Test-Path -LiteralPath $script:GameSessionFile) {
-      $monitorState=Get-Content -LiteralPath $script:GameSessionFile -Raw | ConvertFrom-Json -ErrorAction Stop
+      $monitorState=Get-Content -LiteralPath $script:GameSessionFile -Raw | ConvertFrom-Json -ErrorAction Stop;[void](Initialize-GameDiagnosticState $monitorState)
       if($monitorState.GameRecord) {
-        $lastAc=$null;$highSamples=0;$lowSamples=0
+        $gameProcessHandle=$null
+        try {$candidate=Get-Process -Id ([int]$monitorState.GameRecord.ProcessId) -ErrorAction Stop;if([long]$candidate.StartTime.ToUniversalTime().Ticks -eq [long]$monitorState.GameRecord.StartTicks){$gameProcessHandle=$candidate}else{$candidate.Dispose()}}catch{}
+        $lastAc=$null;$highSamples=0;$lowSamples=0;$lastMetricSave=Get-Date
         while(Test-GameProcessIdentity $monitorState.GameRecord) {
           if(-not (Test-Path -LiteralPath $script:GameSessionFile)){break}
+          $cpu=[TweakYbx.NativeGame]::GetSystemCpuPercent();$memory=[TweakYbx.NativeGame]::GetMemoryLoadPercent();Add-GameDiagnosticSample $monitorState $cpu $memory
           if([bool]$monitorState.PowerOnAcOnly) {
             $isAc=Get-GameAcPowerOnline
             if($null -eq $lastAc -or $isAc -ne $lastAc) {
@@ -498,15 +575,23 @@ if($MonitorGameSession) {
             }
           }
           if([bool]$monitorState.AdaptivePressureOnly) {
-            $cpu=[TweakYbx.NativeGame]::GetSystemCpuPercent();$memory=[TweakYbx.NativeGame]::GetMemoryLoadPercent();$high=($cpu -ge 70 -or $memory -ge 85);$low=(($cpu -ge 0 -and $cpu -le 50) -and ($memory -lt 0 -or $memory -le 75))
+            $high=($cpu -ge 70 -or $memory -ge 85);$low=(($cpu -ge 0 -and $cpu -le 50) -and ($memory -lt 0 -or $memory -le 75))
             if($high){$highSamples++;$lowSamples=0}elseif($low){$lowSamples++;$highSamples=0}else{$highSamples=0;$lowSamples=0}
             if(-not [bool]$monitorState.BackgroundApplied -and $highSamples -ge 3){$pressureIssues=Apply-GameGovernorBackground $monitorState;$monitorState.BackgroundApplied=$true;$monitorState.PressureIssues=@($pressureIssues);try{Save-GameSessionState $monitorState}catch{};$highSamples=0}
             if([bool]$monitorState.BackgroundApplied -and $lowSamples -ge 4){$pressureIssues=Restore-GameGovernorBackground $monitorState;if($pressureIssues.Count -eq 0){$monitorState.BackgroundApplied=$false;$monitorState.PressureIssues=@();try{Save-GameSessionState $monitorState}catch{}};$lowSamples=0}
           }
+          if(((Get-Date)-$lastMetricSave).TotalSeconds -ge 15){try{Save-GameSessionState $monitorState}catch{};$lastMetricSave=Get-Date}
           Start-Sleep -Seconds 2
-          if(Test-Path -LiteralPath $script:GameSessionFile){try{$monitorState=Get-Content -LiteralPath $script:GameSessionFile -Raw | ConvertFrom-Json -ErrorAction Stop}catch{}}
+          if(Test-Path -LiteralPath $script:GameSessionFile){try{$latestState=Get-Content -LiteralPath $script:GameSessionFile -Raw | ConvertFrom-Json -ErrorAction Stop;[void](Initialize-GameDiagnosticState $latestState);$latestState.PeakSystemCpuPercent=$monitorState.PeakSystemCpuPercent;$latestState.PeakMemoryLoadPercent=$monitorState.PeakMemoryLoadPercent;$latestState.DiagnosticSampleCount=$monitorState.DiagnosticSampleCount;$monitorState=$latestState}catch{}}
         }
-        if(Test-Path -LiteralPath $script:GameSessionFile){[void](Restore-GameGovernorState $monitorState -Quiet)}
+        if(Test-Path -LiteralPath $script:GameSessionFile){
+          $monitorState.EndedAt=(Get-Date).ToString('o');$monitorState.ExitCodeAvailable=$false;$monitorState.ExitCode=$null
+          if($gameProcessHandle){try{if($gameProcessHandle.HasExited){$monitorState.ExitCodeAvailable=$true;$monitorState.ExitCode=[int]$gameProcessHandle.ExitCode}}catch{}}
+          try{Save-GameSessionState $monitorState}catch{}
+          [void](Restore-GameGovernorState $monitorState -Quiet)
+          try{[void](Save-GameDiagnosticReport $monitorState)}catch{}
+        }
+        if($gameProcessHandle){try{$gameProcessHandle.Dispose()}catch{}}
       }
     }
   } catch {}
@@ -2376,8 +2461,41 @@ $script:GameGovernorBackgroundGroup.Controls.AddRange([System.Windows.Forms.Cont
 $script:GameGovernorSaveButton=New-Button 'Save game profile' 0 0 170
 $script:GameGovernorStartButton=New-Button 'Launch with profile' 0 0 190;$script:GameGovernorStartButton.BackColor=[System.Drawing.Color]::FromArgb(37,99,170)
 $script:GameGovernorRestoreButton=New-Button 'Restore session now' 0 0 180;$script:GameGovernorRestoreButton.Enabled=$false
-$gameGovernorTab.Controls.AddRange([System.Windows.Forms.Control[]]@($script:GameGovernorGameGroup,$script:GameGovernorOptionsGroup,$script:GameGovernorBackgroundGroup,$script:GameGovernorSaveButton,$script:GameGovernorStartButton,$script:GameGovernorRestoreButton))
-$script:GameGovernorMonitorStarted=$false;$script:GameGovernorMonitorProcessId=0;$script:ActiveGameGovernorSession=$null;$script:GameGovernorHighSamples=0;$script:GameGovernorLowSamples=0
+$script:GameDiagnosticGroup=New-Object System.Windows.Forms.GroupBox;$script:GameDiagnosticGroup.Text='Crash Detective · recent game sessions';$script:GameDiagnosticGroup.ForeColor=[System.Drawing.Color]::FromArgb(232,240,251);$script:GameDiagnosticGroup.BackColor=[System.Drawing.Color]::FromArgb(22,26,34)
+$script:GameDiagnosticHint=New-Label 'Local reports compare game exit status with nearby Windows crash, driver, and memory events.' 0 0 900 22 9;$script:GameDiagnosticHint.ForeColor=[System.Drawing.Color]::FromArgb(163,180,201)
+$script:GameDiagnosticList=New-Object System.Windows.Forms.ListView;$script:GameDiagnosticList.View='Details';$script:GameDiagnosticList.FullRowSelect=$true;$script:GameDiagnosticList.GridLines=$true;$script:GameDiagnosticList.HideSelection=$false;$script:GameDiagnosticList.BackColor=[System.Drawing.Color]::FromArgb(29,35,46);$script:GameDiagnosticList.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
+[void]$script:GameDiagnosticList.Columns.Add('Ended',130);[void]$script:GameDiagnosticList.Columns.Add('Game',160);[void]$script:GameDiagnosticList.Columns.Add('Result',270);[void]$script:GameDiagnosticList.Columns.Add('Peak CPU',90);[void]$script:GameDiagnosticList.Columns.Add('Peak RAM',90)
+$script:GameDiagnosticRefreshButton=New-Button 'Refresh reports' 0 0 140
+$script:GameDiagnosticDetailsButton=New-Button 'View report details' 0 0 155;$script:GameDiagnosticDetailsButton.Enabled=$false
+$script:GameDiagnosticExportButton=New-Button 'Export selected' 0 0 140;$script:GameDiagnosticExportButton.Enabled=$false
+$script:GameDiagnosticGroup.Controls.AddRange([System.Windows.Forms.Control[]]@($script:GameDiagnosticHint,$script:GameDiagnosticList,$script:GameDiagnosticRefreshButton,$script:GameDiagnosticDetailsButton,$script:GameDiagnosticExportButton))
+$gameGovernorTab.Controls.AddRange([System.Windows.Forms.Control[]]@($script:GameGovernorGameGroup,$script:GameGovernorOptionsGroup,$script:GameGovernorBackgroundGroup,$script:GameGovernorSaveButton,$script:GameGovernorStartButton,$script:GameGovernorRestoreButton,$script:GameDiagnosticGroup))
+$script:GameGovernorMonitorStarted=$false;$script:GameGovernorMonitorProcessId=0;$script:ActiveGameGovernorSession=$null;$script:ActiveGameProcess=$null;$script:GameGovernorHighSamples=0;$script:GameGovernorLowSamples=0;$script:GameDiagnosticRefreshPending=$false;$script:GameDiagnosticRefreshSessionId='';$script:GameDiagnosticRefreshStartedAt=[datetime]::MinValue
+function Refresh-GameDiagnosticList {
+  if(-not $script:GameDiagnosticList -or $script:GameDiagnosticList.IsDisposed){return}
+  $script:GameDiagnosticList.BeginUpdate();$script:GameDiagnosticList.Items.Clear()
+  foreach($report in @(Get-GameDiagnosticReports | Sort-Object {[datetime]$_.EndedAt} -Descending)) {
+    $ended='';try{$ended=([datetime]$report.EndedAt).ToString('yyyy-MM-dd HH:mm')}catch{$ended='Unknown time'}
+    $row=New-Object System.Windows.Forms.ListViewItem($ended);[void]$row.SubItems.Add([string]$report.GameName);[void]$row.SubItems.Add([string]$report.Summary)
+    [void]$row.SubItems.Add($(if($null -eq $report.PeakSystemCpuPercent){'—'}else{'{0:N0}%' -f [double]$report.PeakSystemCpuPercent}))
+    [void]$row.SubItems.Add($(if($null -eq $report.PeakMemoryLoadPercent){'—'}else{'{0}%' -f [int]$report.PeakMemoryLoadPercent}))
+    $row.Tag=$report;[void]$script:GameDiagnosticList.Items.Add($row)
+  }
+  $script:GameDiagnosticList.EndUpdate();$hasReports=($script:GameDiagnosticList.Items.Count -gt 0);$script:GameDiagnosticDetailsButton.Enabled=$hasReports;$script:GameDiagnosticExportButton.Enabled=$hasReports
+  if(-not $hasReports){$script:GameDiagnosticHint.Text='No game-session reports yet. Reports are created when a monitored game session ends.'}
+  else{$script:GameDiagnosticHint.Text=('Saved locally: {0} recent session report(s). Open a row for the observed clues.' -f $script:GameDiagnosticList.Items.Count)}
+}
+function Show-SelectedGameDiagnostic {
+  if(-not $script:GameDiagnosticList.SelectedItems.Count){return}
+  $report=$script:GameDiagnosticList.SelectedItems[0].Tag;$details=@([string]$report.Summary)+@($report.Findings | ForEach-Object { [string]$_ })
+  Show-Notice (($details -join [Environment]::NewLine)+[Environment]::NewLine+[Environment]::NewLine+'These clues do not prove the cause. CPU and RAM peaks are system-wide readings.') 'Crash Detective report' 'Info'
+}
+function Export-SelectedGameDiagnostic {
+  if(-not $script:GameDiagnosticList.SelectedItems.Count){return}
+  $dialog=New-Object System.Windows.Forms.SaveFileDialog;$dialog.Filter='JSON report (*.json)|*.json';$dialog.FileName=('Tweak-ybx-game-report-{0}.json' -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+  try{if($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){ConvertTo-Json -InputObject $script:GameDiagnosticList.SelectedItems[0].Tag -Depth 8 | Set-Content -LiteralPath $dialog.FileName -Encoding UTF8;Set-Status 'Crash Detective report exported.'}}catch{Show-Notice ('The report could not be exported. '+$_.Exception.Message) 'Export failed' 'Error'}finally{$dialog.Dispose()}
+}
+Refresh-GameDiagnosticList
 function Refresh-GameGovernorProcessList {
   $selected=@{};foreach($row in $script:GameGovernorBackgroundList.Items){if($row.Checked){$selected[[string]$row.Tag.Name]=$true}}
   $script:GameGovernorBackgroundList.BeginUpdate();$script:GameGovernorBackgroundList.Items.Clear()
@@ -2434,7 +2552,7 @@ function Start-GameGovernorSession {
       $backgroundRecords+=@($record)
     } else {$backgroundCaptureIssues+=@($row.Text+': Process closed or access was denied before its settings could be saved.')}
   }
-  $state=[pscustomobject]@{Schema=1;GamePath=$profile.Path;GameRecord=$null;BackgroundRecords=@($backgroundRecords);GpuSnapshot=$gpuSnapshot;OriginalPowerGuid=$originalPower;SelectedPowerGuid=$profile.PowerGuid;PowerPlanApplied=$false;PowerOnAcOnly=[bool]$profile.PowerOnAcOnly;RaiseGamePriority=[bool]$profile.RaiseGamePriority;LowerBackgroundPriority=[bool]$profile.LowerBackgroundPriority;EcoQoS=[bool]$profile.EcoQoS;LowerMemoryPriority=[bool]$profile.LowerMemoryPriority;AdaptivePressureOnly=[bool]$profile.AdaptivePressureOnly;CpuLimitPercent=[int]$profile.CpuLimitPercent;BackgroundApplied=$false;PressureIssues=@();CreatedAt=(Get-Date).ToString('o');RestoreIssues=@()}
+  $state=[pscustomobject]@{Schema=1;SessionId=[guid]::NewGuid().ToString('N');GamePath=$profile.Path;GameRecord=$null;BackgroundRecords=@($backgroundRecords);GpuSnapshot=$gpuSnapshot;OriginalPowerGuid=$originalPower;SelectedPowerGuid=$profile.PowerGuid;PowerPlanApplied=$false;PowerOnAcOnly=[bool]$profile.PowerOnAcOnly;RaiseGamePriority=[bool]$profile.RaiseGamePriority;LowerBackgroundPriority=[bool]$profile.LowerBackgroundPriority;EcoQoS=[bool]$profile.EcoQoS;LowerMemoryPriority=[bool]$profile.LowerMemoryPriority;AdaptivePressureOnly=[bool]$profile.AdaptivePressureOnly;CpuLimitPercent=[int]$profile.CpuLimitPercent;BackgroundApplied=$false;PressureIssues=@();CreatedAt=(Get-Date).ToString('o');EndedAt='';ExitCodeAvailable=$false;ExitCode=$null;PeakSystemCpuPercent=-1.0;PeakMemoryLoadPercent=-1;DiagnosticSampleCount=0;RestoreIssues=@()}
   try {
     Save-GameProfile $profile
     Save-GameSessionState $state
@@ -2442,6 +2560,7 @@ function Start-GameGovernorSession {
     $applyPower=($profile.PowerGuid -and -not [string]::Equals($profile.PowerGuid,$originalPower,[System.StringComparison]::OrdinalIgnoreCase))
     if($applyPower -and (-not $profile.PowerOnAcOnly -or (Get-GameAcPowerOnline))){$state.PowerPlanApplied=$true;Save-GameSessionState $state;if(-not (Set-GamePowerGuid $profile.PowerGuid)){throw 'Windows did not accept the selected power plan.'}}
     $gameProcess=Start-Process -FilePath $profile.Path -PassThru -ErrorAction Stop
+    $script:ActiveGameProcess=$gameProcess
     Start-Sleep -Milliseconds 300
     $gameIdentity=Get-GameProcessIdentity ([int]$gameProcess.Id)
     if(-not $gameIdentity){throw 'The game process ended before its session could be registered. Choose the actual game executable rather than a short-lived launcher.'}
@@ -2477,6 +2596,11 @@ function Update-GameGovernorLayout {
   $y+=$optionHeight+[int](10*$scale);$listHeight=[int](205*$scale);$groupHeight=$listHeight+[int](95*$scale);$script:GameGovernorBackgroundGroup.Bounds=New-Object System.Drawing.Rectangle($margin,$y,$available,$groupHeight)
   $script:GameGovernorRefreshButton.Bounds=New-Object System.Drawing.Rectangle($inner,[int](23*$scale),[int](145*$scale),[int](31*$scale));$script:GameGovernorBackgroundList.Bounds=New-Object System.Drawing.Rectangle($inner,[int](60*$scale),($available-2*$inner),$listHeight);$script:GameGovernorBackgroundHint.Bounds=New-Object System.Drawing.Rectangle($inner,([int](64*$scale)+$listHeight),($available-2*$inner),[int](24*$scale))
   $y+=$groupHeight+[int](12*$scale);$buttonHeight=[int](38*$scale);$script:GameGovernorSaveButton.Bounds=New-Object System.Drawing.Rectangle($margin,$y,[int](170*$scale),$buttonHeight);$script:GameGovernorStartButton.Bounds=New-Object System.Drawing.Rectangle(($margin+[int](182*$scale)),$y,[int](190*$scale),$buttonHeight);$script:GameGovernorRestoreButton.Bounds=New-Object System.Drawing.Rectangle(($margin+[int](384*$scale)),$y,[int](180*$scale),$buttonHeight)
+  $y+=$buttonHeight+[int](12*$scale);$diagnosticHeight=[int](250*$scale);$script:GameDiagnosticGroup.Bounds=New-Object System.Drawing.Rectangle($margin,$y,$available,$diagnosticHeight)
+  $script:GameDiagnosticHint.Bounds=New-Object System.Drawing.Rectangle($inner,[int](23*$scale),($available-2*$inner),[int](22*$scale));$script:GameDiagnosticList.Bounds=New-Object System.Drawing.Rectangle($inner,[int](48*$scale),($available-2*$inner),[int](132*$scale))
+  $diagnosticButtonWidth=[int](($available-2*$inner-2*$gap)/3);$diagnosticButtonY=[int](190*$scale);$script:GameDiagnosticRefreshButton.Bounds=New-Object System.Drawing.Rectangle($inner,$diagnosticButtonY,$diagnosticButtonWidth,[int](32*$scale));$script:GameDiagnosticDetailsButton.Bounds=New-Object System.Drawing.Rectangle(($inner+$diagnosticButtonWidth+$gap),$diagnosticButtonY,$diagnosticButtonWidth,[int](32*$scale));$script:GameDiagnosticExportButton.Bounds=New-Object System.Drawing.Rectangle(($inner+2*($diagnosticButtonWidth+$gap)),$diagnosticButtonY,$diagnosticButtonWidth,[int](32*$scale))
+  $timeWidth=[int](90*$scale);$cpuWidth=[int](60*$scale);$memoryWidth=[int](60*$scale);$remaining=[Math]::Max([int](70*$scale),$available-2*$inner-$timeWidth-$cpuWidth-$memoryWidth);$gameWidth=[int]($remaining*0.32);$summaryWidth=[int]($remaining*0.48);$script:GameDiagnosticList.Columns[0].Width=$timeWidth;$script:GameDiagnosticList.Columns[1].Width=$gameWidth;$script:GameDiagnosticList.Columns[2].Width=$summaryWidth;$script:GameDiagnosticList.Columns[3].Width=$cpuWidth;$script:GameDiagnosticList.Columns[4].Width=[Math]::Max([int](30*$scale),($remaining-$gameWidth-$summaryWidth))
+  $gameGovernorTab.AutoScrollMinSize=New-Object System.Drawing.Size(0,($y+$diagnosticHeight+[int](18*$scale)))
   $script:GameGovernorBackgroundList.Columns[0].Width=[int](280*$scale);$script:GameGovernorBackgroundList.Columns[1].Width=[int](70*$scale);$script:GameGovernorBackgroundList.Columns[2].Width=[Math]::Max(120,$available-2*$inner-[int](350*$scale))
 }
 $gameGovernorTab.Add_SizeChanged({Update-GameGovernorLayout});Update-GameGovernorLayout
@@ -2485,11 +2609,20 @@ $script:GameGovernorRefreshButton.Add_Click({Refresh-GameGovernorProcessList;Set
 $script:GameGovernorSaveButton.Add_Click({[void](Save-CurrentGameGovernorProfile)})
 $script:GameGovernorStartButton.Add_Click({Start-GameGovernorSession})
 $script:GameGovernorRestoreButton.Add_Click({if($script:ActiveGameGovernorSession){[void](Restore-GameGovernorState $script:ActiveGameGovernorSession)}elseif(Test-Path -LiteralPath $script:GameSessionFile){try{$state=Get-Content -LiteralPath $script:GameSessionFile -Raw | ConvertFrom-Json;[void](Restore-GameGovernorState $state)}catch{Show-Notice ('Saved session could not be restored. '+$_.Exception.Message) 'Restore failed' 'Error'}}})
+$script:GameDiagnosticRefreshButton.Add_Click({Refresh-GameDiagnosticList;Set-Status 'Crash Detective reports refreshed.'})
+$script:GameDiagnosticDetailsButton.Add_Click({Show-SelectedGameDiagnostic})
+$script:GameDiagnosticExportButton.Add_Click({Export-SelectedGameDiagnostic})
+$script:GameDiagnosticList.Add_DoubleClick({Show-SelectedGameDiagnostic})
 $script:GameGovernorTimer=New-Object System.Windows.Forms.Timer;$script:GameGovernorTimer.Interval=2000
 $script:GameGovernorTimer.Add_Tick({
+  if($script:GameDiagnosticRefreshPending) {
+    $reportFound=@(Get-GameDiagnosticReports | Where-Object {[string]$_.SessionId -eq [string]$script:GameDiagnosticRefreshSessionId}).Count -gt 0
+    $timedOut=((Get-Date)-$script:GameDiagnosticRefreshStartedAt).TotalSeconds -ge 12
+    if($reportFound -or $timedOut){Refresh-GameDiagnosticList;$script:GameDiagnosticRefreshPending=$false;$script:GameGovernorTimer.Interval=2000}
+  }
   if($script:GameGovernorMonitorStarted -and -not (Test-Path -LiteralPath $script:GameSessionFile)) {
-    $script:GameGovernorTimer.Stop();$script:ActiveGameGovernorSession=$null;$script:GameGovernorMonitorStarted=$false;$script:GameGovernorMonitorProcessId=0
-    $script:GameGovernorStartButton.Enabled=$true;$script:GameGovernorRestoreButton.Enabled=$false;$script:GameGovernorStatusLabel.Text='The game ended. Previous session settings were restored.';Set-Status 'Game session restored automatically.'
+    $script:GameDiagnosticRefreshSessionId=[string]$script:ActiveGameGovernorSession.SessionId;$script:GameDiagnosticRefreshStartedAt=Get-Date;$script:GameDiagnosticRefreshPending=$true;$script:GameGovernorTimer.Interval=500
+    $script:ActiveGameGovernorSession=$null;$script:GameGovernorMonitorStarted=$false;$script:GameGovernorMonitorProcessId=0;$script:ActiveGameProcess=$null;$script:GameGovernorStartButton.Enabled=$true;$script:GameGovernorRestoreButton.Enabled=$false;$script:GameGovernorStatusLabel.Text='The game ended. Previous session settings were restored.';Set-Status 'Game session restored automatically.'
   } elseif($script:GameGovernorMonitorStarted -and -not (Test-GameGovernorMonitorRunning)) {
     $script:GameGovernorMonitorStarted=$false;$script:GameGovernorMonitorProcessId=0;$script:GameGovernorStatusLabel.Text='Background monitor stopped. Tweak ybx is watching for the game to close.'
   } elseif($script:GameGovernorMonitorStarted -and (Test-Path -LiteralPath $script:GameSessionFile)) {
@@ -2504,7 +2637,12 @@ $script:GameGovernorTimer.Add_Tick({
     } catch {}
   }
   if(-not $script:GameGovernorMonitorStarted -and $script:ActiveGameGovernorSession) {
-    if(-not (Test-GameProcessIdentity $script:ActiveGameGovernorSession.GameRecord)){[void](Restore-GameGovernorState $script:ActiveGameGovernorSession -Quiet)}else{Update-GameGovernorPressure $script:ActiveGameGovernorSession}
+    $cpu=[TweakYbx.NativeGame]::GetSystemCpuPercent();$memory=[TweakYbx.NativeGame]::GetMemoryLoadPercent();Add-GameDiagnosticSample $script:ActiveGameGovernorSession $cpu $memory
+    if(-not (Test-GameProcessIdentity $script:ActiveGameGovernorSession.GameRecord)) {
+      $state=$script:ActiveGameGovernorSession;$state.EndedAt=(Get-Date).ToString('o');$state.ExitCodeAvailable=$false;$state.ExitCode=$null
+      if($script:ActiveGameProcess){try{if($script:ActiveGameProcess.HasExited){$state.ExitCodeAvailable=$true;$state.ExitCode=[int]$script:ActiveGameProcess.ExitCode}}catch{}}
+      [void](Restore-GameGovernorState $state -Quiet);try{[void](Save-GameDiagnosticReport $state)}catch{};if($script:GameDiagnosticList){Refresh-GameDiagnosticList}
+    } else {Update-GameGovernorPressure $script:ActiveGameGovernorSession $cpu $memory}
   }
 })
 $performanceTab=New-Tab 'Performance'
