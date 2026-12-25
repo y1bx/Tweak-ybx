@@ -15,6 +15,9 @@ foreach($retained in @("'Microsoft AI'",'function Get-CopilotBrandImage','functi
 
 $readme=[IO.File]::ReadAllText((Join-Path (Resolve-Path -LiteralPath $AppRoot).Path 'README.md'))
 if($readme -match '(?m)^### Windows AI\s*$'){throw 'The README still describes a separate Windows AI page.'}
-if($readme -notmatch 'Copilot apps remain available in Install under \*\*MS AI\*\*'){throw 'The README does not explain where the Copilot app entries remain available.'}
+$catalogJson=[IO.File]::ReadAllText((Join-Path (Resolve-Path -LiteralPath $AppRoot).Path 'app-catalog.json'))
+foreach($expectedKey in @('mscopilot','ms365copilot')) {if($catalogJson -notmatch ('"Key"\s*:\s*"'+[regex]::Escape($expectedKey)+'"')){throw ('Missing Microsoft AI catalog entry: '+$expectedKey)}}
+if($catalogJson -notmatch '"Category"\s*:\s*"Microsoft AI"'){throw 'The app catalog has no Microsoft AI category.'}
+if($source -notmatch '(?m)^\$script:CatalogCategories=.*''Microsoft AI'''){throw 'The Install page does not include the Microsoft AI catalog category.'}
 
 Write-Output 'PASS: Windows AI page removed; Install AI catalog entries and gaming/privacy and Brave controls retained.'

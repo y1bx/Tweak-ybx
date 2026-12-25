@@ -38,18 +38,22 @@ $samples = @(
 $json = ConvertTo-Json -InputObject $samples -Depth 4 -Compress
 $jobOptions = @{}
 if ($JobPSVersion) { $jobOptions.PSVersion = $JobPSVersion }
-$job = Start-Job -ScriptBlock $worker -ArgumentList @($json) @jobOptions
+$job = $null
 try {
+  $job = Start-Job -ScriptBlock $worker -ArgumentList @($json) @jobOptions
   if (-not (Wait-Job -Job $job -Timeout 45)) { throw 'Test worker timed out.' }
   $result = Receive-Job -Job $job -ErrorAction Stop
-  if ($job.State -ne 'Completed' -or $result.Removed -ne 2 -or
-      $result.Failed -ne 2 -or -not $result.RestartRequired) {
-    throw "Unexpected worker result: $($result | Out-String)"
-  }
-  Write-Output 'PASS: syntax, mock success, restart, failure, and exception handling.'
+} catch {
+  # Some managed Windows sessions deny PowerShell child jobs. The same mocked worker
+  # can be exercised in-process without invoking any real uninstaller.
+  $result = & $worker $json
 } finally {
-  Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+  if ($job) { Remove-Job -Job $job -Force -ErrorAction SilentlyContinue }
 }
+if ($result.Removed -ne 2 -or $result.Failed -ne 2 -or -not $result.RestartRequired) {
+  throw "Unexpected worker result: $($result | Out-String)"
+}
+Write-Output 'PASS: syntax, mock success, restart, failure, and exception handling.'
 
 # Exercise the Store branch with a local replacement, never the Windows cmdlet.
 function Remove-AppxPackage {

@@ -2,8 +2,15 @@ param([string]$ApplyOnStart, [switch]$RestoreOnStart, [switch]$RestoreGamingSetu
 
 $ErrorActionPreference = 'Stop'
 # Update these values for each published app release.
-$script:AppVersion = '1.0.59'
+$script:AppVersion = '1.0.61'
 $script:ReleaseHighlights = @(
+  'YBX Disk Queue Shield: temporarily lowers selected apps during sustained disk pressure',
+  'Disk Shield restores selected process modes when disk pressure eases or the session ends',
+  'Saved Disk Shield state is restored when Tweak ybx is opened again',
+  'Tweaks continue after an individual setting is blocked by Windows',
+  'Failed partial changes are rolled back without retrying unchanged protected values',
+  'Clear partial-success messages show which selected tweak was skipped',
+  'MPO, Brave, and saved-setting restores report access failures and keep retryable backups',
   'Crash Detective reports game exits and nearby Windows events',
   'Local game-session CPU and memory pressure summaries',
   'Game Governor with per-game reversible resource profiles',
@@ -66,6 +73,7 @@ $script:ChangeHistoryFile = Join-Path $script:StateDir 'change-history.json'
 $script:PerformanceHistoryFile = Join-Path $script:StateDir 'performance-sessions.json'
 $script:GameProfilesFile = Join-Path $script:StateDir 'game-profiles.json'
 $script:GameSessionFile = Join-Path $script:StateDir 'active-game-session.json'
+$script:DiskShieldStateFile = Join-Path $script:StateDir 'disk-shield-session.json'
 $script:GameDiagnosticsFile = Join-Path $script:StateDir 'game-diagnostics.json'
 $script:SafetyFuseFile = Join-Path $script:StateDir 'pending-tweak-trial.json'
 $script:Items = @(
@@ -389,6 +397,203 @@ function Restore-GameGovernorBackground($State) {
   foreach($record in @($State.BackgroundRecords)) {if($record){$issues+=@(Clear-GameCpuJob $record);$issues+=@(Restore-GameProcessRecord $record)}}
   return @($issues)
 }
+function Test-DiskShieldProcessIdentity($Record) {
+  if(-not $Record -or [int]$Record.ProcessId -le 0 -or [long]$Record.StartTicks -le 0) { return $false }
+  $process=$null
+  try {$process=Get-Process -Id ([int]$Record.ProcessId) -ErrorAction Stop;return ([long]$process.StartTime.ToUniversalTime().Ticks -eq [long]$Record.StartTicks)} catch {return $false} finally {if($process){try{$process.Dispose()}catch{}}}
+}
+function Set-DiskShieldProcessBackground($Record,[switch]$Enable) {
+  if(-not (Test-DiskShieldProcessIdentity $Record)) { return [pscustomobject]@{Applied=$false;Gone=$true;Error='The selected process has already closed or restarted.'} }
+  $access=[TweakYbx.NativeGame]::PROCESS_QUERY_LIMITED_INFORMATION -bor [TweakYbx.NativeGame]::PROCESS_SET_INFORMATION
+  $handle=[TweakYbx.NativeGame]::OpenProcess($access,$false,[uint32]$Record.ProcessId)
+  if($handle -eq [IntPtr]::Zero) { $win32=[Runtime.InteropServices.Marshal]::GetLastWin32Error();return [pscustomobject]@{Applied=$false;Gone=$false;Error=([System.ComponentModel.Win32Exception]::new($win32).Message)} }
+  try {
+    $mode=[TweakYbx.NativeGame]::PROCESS_MODE_BACKGROUND_END
+    if($Enable) { $mode=[TweakYbx.NativeGame]::PROCESS_MODE_BACKGROUND_BEGIN }
+    if(-not [TweakYbx.NativeGame]::SetPriorityClass($handle,[uint32]$mode)) {
+      $win32=[Runtime.InteropServices.Marshal]::GetLastWin32Error()
+      return [pscustomobject]@{Applied=$false;Gone=$false;Error=([System.ComponentModel.Win32Exception]::new($win32).Message)}
+    }
+  } finally { [void][TweakYbx.NativeGame]::CloseHandle($handle) }
+  return [pscustomobject]@{Applied=$true;Gone=$false;Error=''}
+}
+function Save-DiskShieldState {
+  if(-not $script:DiskShieldSession) { return }
+  New-Item -ItemType Directory -Path $script:StateDir -Force | Out-Null
+  $temporaryPath=$script:DiskShieldStateFile+'.tmp';$backupPath=$script:DiskShieldStateFile+'.replace-backup'
+  try {
+    $json=ConvertTo-Json -InputObject $script:DiskShieldSession -Depth 10
+    Set-Content -LiteralPath $temporaryPath -Value $json -Encoding UTF8
+    if(Test-Path -LiteralPath $script:DiskShieldStateFile){[System.IO.File]::Replace($temporaryPath,$script:DiskShieldStateFile,$backupPath)}else{[System.IO.File]::Move($temporaryPath,$script:DiskShieldStateFile)}
+  } finally {if(Test-Path -LiteralPath $temporaryPath){Remove-Item -LiteralPath $temporaryPath -Force -ErrorAction SilentlyContinue};if(Test-Path -LiteralPath $backupPath){Remove-Item -LiteralPath $backupPath -Force -ErrorAction SilentlyContinue}}
+}
+function Restore-DiskShieldTargets($Session) {
+  $issues=@()
+  if(-not $Session) { return @() }
+  foreach($record in @($Session.Targets)) {
+    if(-not $record -or (-not [bool]$record.Applied -and -not [bool]$record.Applying)) { continue }
+    if(-not (Test-DiskShieldProcessIdentity $record)) { $record.Applied=$false;$record.Applying=$false;continue }
+    $result=Set-DiskShieldProcessBackground $record
+    if($result.Applied -or $result.Gone) { $record.Applied=$false;$record.Applying=$false;$record.LastError='';continue }
+    $record.LastError=[string]$result.Error
+    $issues+=@('{0} (PID {1}): {2}' -f $record.Name,$record.ProcessId,$result.Error)
+  }
+  return @($issues)
+}
+function Restore-PendingDiskShieldSession {
+  if(-not (Test-Path -LiteralPath $script:DiskShieldStateFile)) { return }
+  try {
+    $state=Get-Content -LiteralPath $script:DiskShieldStateFile -Raw | ConvertFrom-Json -ErrorAction Stop
+    $issues=Restore-DiskShieldTargets $state
+    if($issues.Count) {
+      $script:DiskShieldSession=$state;$script:DiskShieldStartButton.Enabled=$false;$script:DiskShieldStopButton.Enabled=$true
+      $script:DiskShieldRefreshButton.Enabled=$false;$script:DiskShieldProcessList.Enabled=$false
+      $script:DiskShieldStatusLabel.Text='A previous Disk Shield session needs another restore attempt.'
+      Show-Notice ('Some selected process modes could not be restored. The saved recovery record was kept so you can retry Stop & restore.'+[Environment]::NewLine+[Environment]::NewLine+($issues -join [Environment]::NewLine)) 'Disk Shield restore needs attention' 'Warning'
+      return
+    }
+    Remove-Item -LiteralPath $script:DiskShieldStateFile -Force -ErrorAction SilentlyContinue
+    $script:DiskShieldSession=$null;$script:DiskShieldStatusLabel.Text='Recovered and restored settings from the previous Disk Shield session.'
+  } catch {
+    $script:DiskShieldStatusLabel.Text='A saved Disk Shield recovery record could not be read. It was kept for review.'
+    Set-Status ('Disk Shield recovery needs review: '+$_.Exception.Message)
+  }
+}
+function Refresh-DiskShieldProcessList {
+  if(-not $script:DiskShieldProcessList -or $script:DiskShieldProcessList.IsDisposed) { return }
+  $blockedNames=@('System','Idle','csrss','wininit','winlogon','services','lsass','svchost','dwm','explorer','sihost','ctfmon','SearchHost','StartMenuExperienceHost','ShellExperienceHost','TextInputHost','audiodg','MsMpEng','SecurityHealthService','fontdrvhost','spoolsv')
+  $currentSession=[System.Diagnostics.Process]::GetCurrentProcess().SessionId
+  $script:DiskShieldProcessList.BeginUpdate();$script:DiskShieldProcessList.Items.Clear();$added=0
+  foreach($process in @(Get-Process -ErrorAction SilentlyContinue | Sort-Object -Property WorkingSet64 -Descending)) {
+    try {
+      if([int]$process.Id -le 4 -or [int]$process.Id -eq $PID -or [int]$process.SessionId -ne $currentSession -or $blockedNames -contains [string]$process.ProcessName) { continue }
+      $started=[long]$process.StartTime.ToUniversalTime().Ticks
+      if($started -le 0) { continue }
+      $row=New-Object System.Windows.Forms.ListViewItem([string]$process.ProcessName)
+      [void]$row.SubItems.Add([string]$process.Id)
+      [void]$row.SubItems.Add(('{0:N0} MB' -f ($process.WorkingSet64/1MB)))
+      [void]$row.SubItems.Add([string]$process.MainWindowTitle)
+      $row.Tag=@{ProcessId=[int]$process.Id;Name=[string]$process.ProcessName;StartTicks=$started;Applied=$false;Applying=$false;LastError=''}
+      [void]$script:DiskShieldProcessList.Items.Add($row);$added++
+    } catch {} finally {try{$process.Dispose()}catch{}}
+  }
+  $script:DiskShieldProcessList.EndUpdate()
+  $script:DiskShieldProcessCountLabel.Text=('Eligible current-session apps: {0}. Select background apps to lower only while disk pressure stays high.' -f $added)
+}
+function Apply-DiskShieldTargets {
+  $issues=@();$applied=0
+  if(-not $script:DiskShieldSession) { return [pscustomobject]@{Applied=0;Issues=@('No active Disk Shield session.')} }
+  foreach($record in @($script:DiskShieldSession.Targets)) {
+    if(-not $record -or [bool]$record.Applied) { continue }
+    if(-not (Test-DiskShieldProcessIdentity $record)) { continue }
+    $record.Applying=$true
+    try { Save-DiskShieldState } catch { $record.Applying=$false;$issues+=@('Could not save recovery state before applying process mode: '+$_.Exception.Message);continue }
+    $result=Set-DiskShieldProcessBackground $record -Enable
+    $record.Applying=$false
+    if($result.Applied) { $record.Applied=$true;$record.LastError='';$applied++ } elseif(-not $result.Gone) { $record.LastError=[string]$result.Error;$issues+=@('{0} (PID {1}): {2}' -f $record.Name,$record.ProcessId,$result.Error) }
+    try { Save-DiskShieldState } catch { $issues+=@('Could not update Disk Shield recovery state: '+$_.Exception.Message) }
+  }
+  return [pscustomobject]@{Applied=$applied;Issues=@($issues)}
+}
+function Stop-DiskShieldSession([switch]$Quiet) {
+  if($script:DiskShieldTimer) { $script:DiskShieldTimer.Stop() }
+  if($script:BackgroundJobs -and $script:BackgroundJobs.ContainsKey('disk-shield-sample')) {
+    $job=$script:BackgroundJobs['disk-shield-sample'];if($job.State -eq 'Running'){Stop-Job -Job $job -ErrorAction SilentlyContinue};Remove-Job -Job $job -Force -ErrorAction SilentlyContinue;[void]$script:BackgroundJobs.Remove('disk-shield-sample')
+  }
+  $state=$script:DiskShieldSession
+  if(-not $state -and (Test-Path -LiteralPath $script:DiskShieldStateFile)) {
+    try {$state=Get-Content -LiteralPath $script:DiskShieldStateFile -Raw | ConvertFrom-Json -ErrorAction Stop}
+    catch {$message='The saved Disk Shield recovery record could not be read. It was kept for review.';if($script:DiskShieldStatusLabel){$script:DiskShieldStatusLabel.Text=$message};Set-Status ($message+' '+$_.Exception.Message);if(-not $Quiet){Show-Notice ($message+[Environment]::NewLine+[Environment]::NewLine+$_.Exception.Message) 'Disk Shield recovery needs review' 'Warning'};return $false}
+  }
+  $issues=Restore-DiskShieldTargets $state
+  if($issues.Count) {
+    $script:DiskShieldSession=$state;try{Save-DiskShieldState}catch{}
+    $message='Some selected processes remain in background mode. Their recovery record was kept so you can retry.'+[Environment]::NewLine+($issues -join [Environment]::NewLine)
+    if($script:DiskShieldStatusLabel){$script:DiskShieldStatusLabel.Text='Restore needs attention. The recovery record is still saved.'}
+    if($script:DiskShieldStopButton){$script:DiskShieldStopButton.Enabled=$true};if($script:DiskShieldStartButton){$script:DiskShieldStartButton.Enabled=$false};if($script:DiskShieldRefreshButton){$script:DiskShieldRefreshButton.Enabled=$false};if($script:DiskShieldProcessList){$script:DiskShieldProcessList.Enabled=$false}
+    Set-Status 'Disk Shield restore needs attention.'
+    if(-not $Quiet) { Show-Notice $message 'Disk Shield restore needs attention' 'Warning' }
+    return $false
+  }
+  if(Test-Path -LiteralPath $script:DiskShieldStateFile) { Remove-Item -LiteralPath $script:DiskShieldStateFile -Force -ErrorAction SilentlyContinue }
+  $script:DiskShieldSession=$null;$script:DiskShieldHighSamples=0;$script:DiskShieldLowSamples=0
+  if($script:DiskShieldStatusLabel){$script:DiskShieldStatusLabel.Text='Shield stopped. Selected processes were restored to their previous processing mode.'}
+  if($script:DiskShieldStartButton){$script:DiskShieldStartButton.Enabled=$true};if($script:DiskShieldStopButton){$script:DiskShieldStopButton.Enabled=$false};if($script:DiskShieldRefreshButton){$script:DiskShieldRefreshButton.Enabled=$true};if($script:DiskShieldProcessList){$script:DiskShieldProcessList.Enabled=$true}
+  if(-not $Quiet) { Set-Status 'Disk Shield stopped and selected processes were restored.' }
+  return $true
+}
+function Update-DiskShieldPressure($Sample) {
+  if(-not $script:DiskShieldSession) { return }
+  if(-not $Sample -or -not [bool]$Sample.Available) {
+    $detail='Disk activity data is unavailable. No new process changes were made.'
+    if($Sample.Error) { $detail+=' '+[string]$Sample.Error }
+    [void](Stop-DiskShieldSession -Quiet)
+    if($script:DiskShieldStatusLabel){$script:DiskShieldStatusLabel.Text=$detail}
+    if($script:DiskShieldMetricLabel){$script:DiskShieldMetricLabel.Text='Disk activity could not be measured.'}
+    Show-Notice $detail 'Disk Shield stopped' 'Warning'
+    return
+  }
+  $busy=[double]$Sample.PercentBusy
+  if($script:DiskShieldMetricLabel){$script:DiskShieldMetricLabel.Text=('Disk activity {0:N0}%  ·  Average queue {1:N2}  ·  Average response {2:N1} ms' -f $busy,[double]$Sample.QueueLength,[double]$Sample.LatencyMs)}
+  $state=$script:DiskShieldSession
+  if($busy -ge 80) {
+    $script:DiskShieldHighSamples++;$script:DiskShieldLowSamples=0
+    if(-not [bool]$state.ShieldApplied -and -not [bool]$state.ApplyAttempted -and $script:DiskShieldHighSamples -ge 3) {
+      $state.ApplyAttempted=$true;$script:DiskShieldSession=$state
+      $result=Apply-DiskShieldTargets
+      $state=$script:DiskShieldSession;$state.ShieldApplied=([int]$result.Applied -gt 0);$script:DiskShieldSession=$state;$script:DiskShieldHighSamples=0
+      try { Save-DiskShieldState } catch { $issues=@($result.Issues)+@('Could not save Disk Shield session: '+$_.Exception.Message);$result=[pscustomobject]@{Applied=[int]$result.Applied;Issues=$issues} }
+      if($state.ShieldApplied) {
+        $message='Disk activity stayed high. Selected apps entered Windows background processing mode; this lowers their CPU, memory, and I/O priority.'
+        if($result.Issues.Count){$message+=' Some selected apps were skipped: '+($result.Issues -join ' | ')}
+        $script:DiskShieldStatusLabel.Text=$message;Set-Status 'Disk Shield lowered selected background app priorities.'
+      } else {
+        $message='Disk activity stayed high, but Windows did not allow the selected app modes to change.'
+        if($result.Issues.Count){$message+=' '+($result.Issues -join ' | ')}
+        $script:DiskShieldStatusLabel.Text=$message;Set-Status 'Disk Shield could not change selected app modes.'
+      }
+    } elseif([bool]$state.ShieldApplied) {
+      $script:DiskShieldStatusLabel.Text=('Disk activity is still high ({0:N0}%). Selected apps remain in background processing mode.' -f $busy)
+    } else {
+      $script:DiskShieldStatusLabel.Text=('Disk activity is high ({0:N0}%). Waiting for another sustained sample before changing selected apps.' -f $busy)
+    }
+  } elseif($busy -le 50) {
+    $script:DiskShieldHighSamples=0
+    if([bool]$state.ShieldApplied) {
+      $script:DiskShieldLowSamples++
+      if($script:DiskShieldLowSamples -ge 4) {
+        $issues=Restore-DiskShieldTargets $state
+        if($issues.Count -eq 0) {
+          $state.ShieldApplied=$false;$state.ApplyAttempted=$false;$script:DiskShieldSession=$state
+          try { Save-DiskShieldState } catch {}
+          $script:DiskShieldStatusLabel.Text='Disk activity eased. Selected processes returned to their previous processing mode.'
+          Set-Status 'Disk pressure eased; selected process modes restored.'
+        } else {
+          $state.ShieldApplied=$true;$script:DiskShieldSession=$state;try{Save-DiskShieldState}catch{}
+          $script:DiskShieldStatusLabel.Text=('Disk activity eased, but restore needs attention: '+($issues -join ' | '))
+        }
+        $script:DiskShieldLowSamples=0
+      } else {$script:DiskShieldStatusLabel.Text=('Disk activity eased ({0:N0}%). Confirming before restoring selected apps.' -f $busy)}
+    } else {
+      $script:DiskShieldLowSamples=0;$state.ApplyAttempted=$false;$script:DiskShieldSession=$state
+      $script:DiskShieldStatusLabel.Text=('Monitoring disk activity ({0:N0}%). Selected apps remain unchanged.' -f $busy)
+    }
+  } else {
+    $script:DiskShieldHighSamples=0;$script:DiskShieldLowSamples=0
+    if([bool]$state.ShieldApplied){$script:DiskShieldStatusLabel.Text=('Disk activity is moderate ({0:N0}%). Selected apps remain in background mode until activity stays low.' -f $busy)}else{$script:DiskShieldStatusLabel.Text=('Monitoring disk activity ({0:N0}%). Selected apps remain unchanged.' -f $busy)}
+  }
+}
+function Start-DiskShieldSession {
+  if($script:DiskShieldSession -or (Test-Path -LiteralPath $script:DiskShieldStateFile)) { Show-Notice 'A Disk Shield session or recovery record already exists. Stop and restore it before starting another.' 'Disk Shield is already active' 'Warning';return }
+  $selected=@($script:DiskShieldProcessList.Items | Where-Object {$_.Checked} | ForEach-Object {$_.Tag})
+  if(-not $selected.Count) { Show-Notice 'Select at least one background app first.' 'Choose background apps' 'Warning';return }
+  $targets=@();foreach($item in $selected){$targets+=@(@{ProcessId=[int]$item.ProcessId;Name=[string]$item.Name;StartTicks=[long]$item.StartTicks;Applied=$false;Applying=$false;LastError=''})}
+  $script:DiskShieldSession=@{StartedAt=(Get-Date).ToString('o');Targets=$targets;ShieldApplied=$false;ApplyAttempted=$false}
+  $script:DiskShieldHighSamples=0;$script:DiskShieldLowSamples=0
+  try { Save-DiskShieldState } catch { $script:DiskShieldSession=$null;Show-Notice ('Disk Shield could not create its recovery record, so it was not started. '+$_.Exception.Message) 'Disk Shield could not start' 'Error';return }
+  $script:DiskShieldStartButton.Enabled=$false;$script:DiskShieldStopButton.Enabled=$true;$script:DiskShieldRefreshButton.Enabled=$false;$script:DiskShieldProcessList.Enabled=$false;$script:DiskShieldStatusLabel.Text='Monitoring total disk activity. No selected process changes until high activity persists for three samples.'
+  $script:DiskShieldMetricLabel.Text='Measuring physical-disk activity...';$script:DiskShieldTimer.Start();Set-Status 'Disk Queue Shield monitoring started.'
+}
 function Update-GameGovernorPressure([object]$State,[double]$Cpu=-2,[int]$Memory=-2) {
   if(-not $State -or -not [bool]$State.AdaptivePressureOnly){return}
   if($Cpu -eq -2 -and $Memory -eq -2){$Cpu=[TweakYbx.NativeGame]::GetSystemCpuPercent();$Memory=[TweakYbx.NativeGame]::GetMemoryLoadPercent()}
@@ -511,6 +716,8 @@ namespace TweakYbx {
     public const uint PROCESS_SET_QUOTA=0x0100;
     public const uint PROCESS_TERMINATE=0x0001;
     public const uint PROCESS_QUERY_LIMITED_INFORMATION=0x1000;
+    public const uint PROCESS_MODE_BACKGROUND_BEGIN=0x00100000;
+    public const uint PROCESS_MODE_BACKGROUND_END=0x00200000;
     public const uint JOB_OBJECT_ASSIGN_PROCESS=0x0001;
     public const uint JOB_OBJECT_SET_ATTRIBUTES=0x0002;
     public const uint JOB_OBJECT_QUERY=0x0004;
@@ -1068,36 +1275,71 @@ function Get-RegistrySnapshot([string[]]$Keys,[switch]$IncludePowerScheme) {
   }
   $items=@()
   foreach($entry in $paths) {
-    $exists=$false;$value=$null;$kind=$null
-    if(Test-Path -LiteralPath $entry.Path) {
-      $key=Get-Item -LiteralPath $entry.Path
-      if($key.GetValueNames() -contains $entry.Name) {
-        $exists=$true
-        $value=$key.GetValue($entry.Name,$null,'DoNotExpandEnvironmentNames')
-        $kind=$key.GetValueKind($entry.Name).ToString()
-      }
+    try {
+      $state=Get-RegistryValueState ([string]$entry.Path) ([string]$entry.Name)
+      $items+=@{Path=$entry.Path;Name=$entry.Name;Exists=[bool]$state.Exists;Value=$state.Value;Kind=$state.Kind;Captured=$true}
+    } catch {
+      $items+=@{Path=$entry.Path;Name=$entry.Name;Exists=$false;Value=$null;Kind=$null;Captured=$false;CaptureError=$_.Exception.Message}
     }
-    $items+=@{Path=$entry.Path;Name=$entry.Name;Exists=$exists;Value=$value;Kind=$kind}
   }
   $powerScheme=$null;if($includePowerScheme) { $powerScheme=Get-CurrentPowerScheme }
   return @{Registry=$items;PowerScheme=$powerScheme;SavedAt=(Get-Date).ToString('o')}
 }
+function Get-RegistryValueState([string]$Path,[string]$Name) {
+  if(-not (Test-Path -LiteralPath $Path -ErrorAction Stop)) { return @{Exists=$false;Value=$null;Kind=$null} }
+  $key=Get-Item -LiteralPath $Path -ErrorAction Stop
+  if($key.GetValueNames() -notcontains $Name) { return @{Exists=$false;Value=$null;Kind=$null} }
+  return @{Exists=$true;Value=$key.GetValue($Name,$null,'DoNotExpandEnvironmentNames');Kind=$key.GetValueKind($Name).ToString()}
+}
+function Test-RegistryValueEqual($Left,$Right) {
+  if($null -eq $Left -or $null -eq $Right) { return ($null -eq $Left -and $null -eq $Right) }
+  if($Left -is [System.Array] -or $Right -is [System.Array]) {
+    if($Left -isnot [System.Array] -or $Right -isnot [System.Array] -or $Left.Count -ne $Right.Count) { return $false }
+    for($i=0;$i -lt $Left.Count;$i++) { if(-not (Test-RegistryValueEqual $Left[$i] $Right[$i])) { return $false } }
+    return $true
+  }
+  if($Left -is [string] -or $Right -is [string]) { return ([string]$Left -ceq [string]$Right) }
+  return [object]::Equals($Left,$Right)
+}
+function Test-RegistryEntryMatches($Entry) {
+  $state=Get-RegistryValueState ([string]$Entry.Path) ([string]$Entry.Name)
+  if(-not [bool]$Entry.Exists) { return (-not [bool]$state.Exists) }
+  return ([bool]$state.Exists -and [string]$state.Kind -eq [string]$Entry.Kind -and (Test-RegistryValueEqual $state.Value $Entry.Value))
+}
+function Test-ObjectHasProperty($Object,[string]$Name) {
+  if($null -eq $Object) { return $false }
+  if($Object -is [System.Collections.IDictionary]) { return [bool]$Object.Contains($Name) }
+  return (@($Object.PSObject.Properties.Name) -contains $Name)
+}
+function Set-RegistryValue([string]$Path,[string]$Name,$Value,[string]$Kind) {
+  New-Item -Path $Path -Force -ErrorAction Stop | Out-Null
+  Set-ItemProperty -LiteralPath $Path -Name $Name -Type ([Microsoft.Win32.RegistryValueKind]$Kind) -Value $Value -ErrorAction Stop
+}
+function Remove-RegistryValue([string]$Path,[string]$Name) {
+  Remove-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction Stop
+}
 function Restore-RegistrySnapshot($Snapshot) {
   if(-not $Snapshot -or (@($Snapshot.Registry).Count -eq 0 -and -not $Snapshot.PowerScheme)) { throw 'The saved trial snapshot is empty or invalid.' }
+  $restoreErrors=@()
   foreach($entry in @($Snapshot.Registry)) {
-    if(-not $entry.Path -or -not $entry.Name) { throw 'The saved trial snapshot contains an invalid registry entry.' }
-    if($entry.Exists) {
-      New-Item -Path ([string]$entry.Path) -Force | Out-Null
-      $kind=[Microsoft.Win32.RegistryValueKind]([string]$entry.Kind)
-      Set-ItemProperty -LiteralPath ([string]$entry.Path) -Name ([string]$entry.Name) -Value $entry.Value -Type $kind -ErrorAction Stop
-    } elseif(Test-Path -LiteralPath ([string]$entry.Path)) {
-      Remove-ItemProperty -LiteralPath ([string]$entry.Path) -Name ([string]$entry.Name) -ErrorAction SilentlyContinue
+    if(-not $entry.Path -or -not $entry.Name) { $restoreErrors+='Snapshot contains an invalid registry entry.';continue }
+    if((Test-ObjectHasProperty $entry 'Captured') -and -not [bool]$entry.Captured) { $restoreErrors+=('{0}\{1}: could not read the original value ({2})' -f $entry.Path,$entry.Name,$entry.CaptureError);continue }
+    try {
+      if(Test-RegistryEntryMatches $entry) { continue }
+      if($entry.Exists) { Set-RegistryValue ([string]$entry.Path) ([string]$entry.Name) $entry.Value ([string]$entry.Kind) }
+      else {
+        $state=Get-RegistryValueState ([string]$entry.Path) ([string]$entry.Name)
+        if($state.Exists) { Remove-RegistryValue ([string]$entry.Path) ([string]$entry.Name) }
+      }
+    } catch {
+      $restoreErrors+=('{0}\{1}: {2}' -f $entry.Path,$entry.Name,$_.Exception.Message)
     }
   }
   if($Snapshot.PowerScheme) {
-    & powercfg.exe /setactive ([string]$Snapshot.PowerScheme) | Out-Null
-    if($LASTEXITCODE -ne 0) { throw 'Windows could not restore the previous power plan.' }
+    try { & powercfg.exe /setactive ([string]$Snapshot.PowerScheme) | Out-Null;if($LASTEXITCODE -ne 0) { throw 'Windows could not restore the previous power plan.' } }
+    catch { $restoreErrors+=('Power plan: '+$_.Exception.Message) }
   }
+  if($restoreErrors.Count) { throw ('Could not restore every saved value: '+($restoreErrors -join ' | ')) }
 }
 function Stop-SafetyFuse([string]$Action) {
   if(-not $script:SafetyFuseSnapshot) { return }
@@ -1136,6 +1378,7 @@ function Recover-PendingSafetyFuse {
     $snapshot=$state.Snapshot
     $allowed=@{}
     foreach($keyName in @($state.Keys)) {
+      if([string]$keyName -eq 'PowerPlan') { continue }
       if(-not $script:RegistryTweaks.ContainsKey([string]$keyName)) { throw 'The pending trial contains an unknown tweak key.' }
       foreach($definition in $script:RegistryTweaks[[string]$keyName]) { $allowed[('{0}|{1}' -f $definition.Path,$definition.Name)]=$true }
     }
@@ -1210,11 +1453,17 @@ function Apply-BraveCleanup {
   $description='This applies both changes to the current Windows account:'+[Environment]::NewLine+[Environment]::NewLine+'• Disable Brave Leo AI Chat: removes the Leo chat entry from the sidebar and address-bar integration.'+[Environment]::NewLine+'• Disable Brave News: removes the news feed from Brave New Tab.'+[Environment]::NewLine+[Environment]::NewLine+'The current Brave window will not change immediately. After applying, choose Menu > Exit to close every Brave process, then open Brave again. You can confirm the policies at brave://policy. While these supported Brave policies are active, Brave may show “managed by your organization.” The saved values can be restored from this same page.'
   if(-not (Confirm-Action 'Apply Brave cleanup' $description 'Use Restore Brave settings here to return both options to their saved values.')) { Set-Status 'Canceled. Brave settings were not changed.';return }
   if(-not (Is-Admin)) { Show-Notice 'Reopen Tweak ybx as Administrator before applying the Brave settings.' 'Administrator permission required' 'Warning';return }
+  $attemptSnapshot=$null
   try {
     Save-BraveFeatureBackup
+    $attemptRegistry=@()
     foreach($definition in $script:BraveFeatureValues) {
-      New-Item -Path $definition.Path -Force | Out-Null
-      Set-ItemProperty -LiteralPath $definition.Path -Name $definition.Name -Type $definition.Kind -Value $definition.Value -ErrorAction Stop
+      $state=Get-RegistryValueState ([string]$definition.Path) ([string]$definition.Name)
+      $attemptRegistry+=@{Path=$definition.Path;Name=$definition.Name;Exists=[bool]$state.Exists;Value=$state.Value;Kind=$state.Kind}
+    }
+    $attemptSnapshot=@{Registry=$attemptRegistry;PowerScheme=$null;SavedAt=(Get-Date).ToString('o')}
+    foreach($definition in $script:BraveFeatureValues) {
+      Set-RegistryValue ([string]$definition.Path) ([string]$definition.Name) $definition.Value ([string]$definition.Kind)
       $writtenValue=Get-ItemPropertyValue -LiteralPath $definition.Path -Name $definition.Name -ErrorAction Stop
       if([int]$writtenValue -ne [int]$definition.Value) { throw ('Brave policy verification failed: '+$definition.Name) }
     }
@@ -1222,9 +1471,11 @@ function Apply-BraveCleanup {
     Add-ChangeHistory 'Apply Brave cleanup' 'Completed' $true 'Saved and verified policies to disable Brave Leo AI Chat and the Brave News New Tab feed after fully exiting and reopening Brave.'
     Show-Notice 'The Brave policy values were saved and verified. The current window may still show Leo. Choose Menu > Exit to close every Brave process, then open Brave again. Confirm BraveAIChatEnabled = false and BraveNewsDisabled = true at brave://policy. Use Restore Brave settings to undo.' 'Brave policies saved'
   } catch {
+    $failure=$_.Exception.Message
+    if($attemptSnapshot) { try { Restore-RegistrySnapshot $attemptSnapshot } catch { $failure+=' Rollback also reported: '+$_.Exception.Message } }
     Set-Status 'Could not apply the Brave cleanup settings.'
-    Add-ChangeHistory 'Apply Brave cleanup' 'Failed' $false $_.Exception.Message
-    Show-Notice $_.Exception.Message 'Brave settings error' 'Error'
+    Add-ChangeHistory 'Apply Brave cleanup' 'Failed' $false $failure
+    Show-Notice $failure 'Brave settings error' 'Error'
   }
 }
 function Restore-BraveCleanup {
@@ -1234,14 +1485,7 @@ function Restore-BraveCleanup {
   try {
     $snapshot=Get-Content -LiteralPath $script:BraveFeatureBackupFile -Raw | ConvertFrom-Json -ErrorAction Stop
     if(-not (Test-BraveFeatureSnapshot $snapshot)) { throw 'The saved Brave settings backup is incomplete or invalid; no values were restored.' }
-    foreach($entry in @($snapshot.Registry)) {
-      if($entry.Exists) {
-        New-Item -Path $entry.Path -Force | Out-Null
-        Set-ItemProperty -LiteralPath $entry.Path -Name $entry.Name -Value $entry.Value -Type ([Microsoft.Win32.RegistryValueKind]$entry.Kind) -ErrorAction Stop
-      } elseif(Test-Path -LiteralPath $entry.Path) {
-        Remove-ItemProperty -LiteralPath $entry.Path -Name $entry.Name -ErrorAction SilentlyContinue
-      }
-    }
+    Restore-RegistrySnapshot $snapshot
     Remove-Item -LiteralPath $script:BraveFeatureBackupFile -Force -ErrorAction Stop
     Set-Status 'Brave settings restored. Restart Brave to apply.'
     Add-ChangeHistory 'Restore Brave settings' 'Completed' $true 'Restored the original Brave Leo and Brave News policy values for the current Windows account.'
@@ -1259,23 +1503,15 @@ function Restore-GamingSetup {
   if(-not (Is-Admin)) { Relaunch-Admin '-RestoreGamingSetupOnStart';return }
   try {
     $data=Get-Content -LiteralPath $script:GamingSetupBackupFile -Raw | ConvertFrom-Json -ErrorAction Stop
-    foreach($entry in @($data.Registry)) {
-      if($entry.Exists) {
-        New-Item -Path $entry.Path -Force | Out-Null
-        $kind=[Microsoft.Win32.RegistryValueKind]$entry.Kind
-        Set-ItemProperty -Path $entry.Path -Name $entry.Name -Value $entry.Value -Type $kind
-      } elseif(Test-Path -LiteralPath $entry.Path) {
-        Remove-ItemProperty -Path $entry.Path -Name $entry.Name -ErrorAction SilentlyContinue
-      }
-    }
+    Restore-RegistrySnapshot $data
     Remove-Item -LiteralPath $script:GamingSetupBackupFile -Force
     Set-Status 'Gaming and privacy settings restored to their saved values.'
     Add-ChangeHistory 'Restore gaming and privacy setup' 'Completed' $true 'Restored the five saved gaming and privacy values. Sign out, restart, or restart affected games if Windows asks.'
     Show-Notice 'The five gaming and privacy settings were restored to their saved values.'
   } catch {
     Set-Status 'Could not restore every gaming and privacy setting.'
-    Add-ChangeHistory 'Restore gaming and privacy setup' 'Failed' $false $_.Exception.Message
-    Show-Notice $_.Exception.Message 'Restore error' 'Error'
+    Add-ChangeHistory 'Restore gaming and privacy setup' 'Partial' $false $_.Exception.Message
+    Show-Notice ('Some saved gaming and privacy values could not be restored. The backup was kept so you can retry. '+$_.Exception.Message) 'Restore needs review' 'Warning'
   }
 }
 function Apply-Tweaks([string[]]$Keys) {
@@ -1301,37 +1537,103 @@ function Apply-Tweaks([string[]]$Keys) {
   Complete-ApplyTweaks $Keys
 }
 function Complete-ApplyTweaks([string[]]$Keys) {
-  $trialSnapshot=$null;$writeStarted=$false
+  $trialSnapshot=$null;$appliedKeys=@();$failures=@();$rollbackFailures=@()
   try {
     if(-not $ApplyOnStart -and $script:SafetyFuseSnapshot) { throw 'Finish the active safety-fuse trial before applying another tweak.' }
     if(-not $ApplyOnStart) { $trialSnapshot=Get-RegistrySnapshot -Keys $Keys -IncludePowerScheme:($Keys -contains 'PowerPlan') }
     if(@($Keys | Where-Object {$script:GamingSetupKeys -contains $_}).Count -gt 0) { Save-GamingSetupBackup }
     Save-Backup
-    if($trialSnapshot -and $script:SafetyFuseTimer) {New-Item -ItemType Directory -Path $script:StateDir -Force | Out-Null;ConvertTo-Json -InputObject @{Keys=@($Keys);Snapshot=$trialSnapshot;StartedAt=(Get-Date).ToString('o');Seconds=60} -Depth 10 | Set-Content -LiteralPath $script:SafetyFuseFile -Encoding UTF8;$script:SafetyFuseSnapshot=$trialSnapshot}
-    foreach($keyName in $Keys) {
-      if(-not $script:RegistryTweaks.ContainsKey($keyName)) { continue }
+    if($trialSnapshot -and $script:SafetyFuseTimer) {New-Item -ItemType Directory -Path $script:StateDir -Force | Out-Null;ConvertTo-Json -InputObject @{Keys=@($Keys);Snapshot=$trialSnapshot;StartedAt=(Get-Date).ToString('o');Seconds=60} -Depth 10 | Set-Content -LiteralPath $script:SafetyFuseFile -Encoding UTF8}
+  } catch {
+    $failure=$_.Exception.Message
+    Set-Status 'Could not prepare the tweak backup. No selected tweak was applied.'
+    Add-ChangeHistory 'Apply selected tweaks' 'Failed' $false $failure
+    Show-Notice $failure 'Tweak backup error' 'Error'
+    return
+  }
+  foreach($keyName in @($Keys | Select-Object -Unique)) {
+    if($keyName -eq 'PowerPlan') {
+      $powerSnapshot=@{Registry=@();PowerScheme=(Get-CurrentPowerScheme);SavedAt=(Get-Date).ToString('o')}
+      try {
+        if(-not $powerSnapshot.PowerScheme) { throw 'Could not read the current power plan, so this change was skipped to keep it reversible.' }
+        & powercfg.exe /setactive SCHEME_MIN 2>$null | Out-Null
+        if($LASTEXITCODE -ne 0) { throw 'Windows could not activate the High performance power plan.' }
+        $appliedKeys+=@($keyName)
+      } catch {
+        $powerError=$_.Exception.Message
+        try { if($powerSnapshot.PowerScheme) { Restore-RegistrySnapshot $powerSnapshot } } catch { $rollbackFailures+=@{Key=$keyName;Message=$_.Exception.Message} }
+        $failures+=@{Key=$keyName;Name='High-performance power plan';Message=$powerError}
+      }
+      continue
+    }
+    if(-not $script:RegistryTweaks.ContainsKey($keyName)) { continue }
+    $keySnapshot=$null
+    try {
+      $keySnapshot=Get-RegistrySnapshot -Keys @($keyName)
+      $uncaptured=@($keySnapshot.Registry | Where-Object {(Test-ObjectHasProperty $_ 'Captured') -and -not $_.Captured})
+      if($uncaptured.Count) { throw ('Could not read original value(s): '+(@($uncaptured | ForEach-Object {('{0}\{1}: {2}' -f $_.Path,$_.Name,$_.CaptureError)}) -join '; ')) }
       foreach($entry in $script:RegistryTweaks[$keyName]) {
-        $writeStarted=$true
-        New-Item -Path $entry.Path -Force | Out-Null
-        Set-ItemProperty -Path $entry.Path -Name $entry.Name -Type $entry.Kind -Value $entry.Value
+        $target=@{Path=$entry.Path;Name=$entry.Name;Exists=$true;Value=$entry.Value;Kind=$entry.Kind}
+        if(Test-RegistryEntryMatches $target) { continue }
+        Set-RegistryValue ([string]$entry.Path) ([string]$entry.Name) $entry.Value ([string]$entry.Kind)
+      }
+      $appliedKeys+=@($keyName)
+    } catch {
+      $errorMessage=$_.Exception.Message
+      if($keySnapshot) {
+        try { Restore-RegistrySnapshot $keySnapshot }
+        catch { $rollbackFailures+=@{Key=$keyName;Message=$_.Exception.Message};$errorMessage+=' Rollback also reported: '+$_.Exception.Message }
+      }
+      $displayName=[string]$keyName
+      $item=@($script:Items | Where-Object {$_.Key -eq $keyName} | Select-Object -First 1)
+      if($item.Count) { $displayName=[string]$item[0].Name }
+      $failures+=@{Key=$keyName;Name=$displayName;Message=$errorMessage}
+    }
+  }
+  $successfulSnapshot=$null
+  if($trialSnapshot) {
+    $successfulIdentities=@{}
+    foreach($keyName in @($appliedKeys)+@($rollbackFailures | ForEach-Object {$_.Key})) {
+      if($script:RegistryTweaks.ContainsKey([string]$keyName)) { foreach($entry in $script:RegistryTweaks[[string]$keyName]) { $successfulIdentities[('{0}|{1}' -f $entry.Path,$entry.Name)]=$true } }
+    }
+    $successfulRegistry=@($trialSnapshot.Registry | Where-Object {$successfulIdentities.ContainsKey(('{0}|{1}' -f $_.Path,$_.Name))})
+    $successfulPower=$null;if($appliedKeys -contains 'PowerPlan' -or @($rollbackFailures | Where-Object {$_.Key -eq 'PowerPlan'}).Count) { $successfulPower=$trialSnapshot.PowerScheme }
+    $successfulSnapshot=@{Registry=$successfulRegistry;PowerScheme=$successfulPower;SavedAt=$trialSnapshot.SavedAt}
+    if($script:SafetyFuseTimer) {
+      if($successfulRegistry.Count -or $successfulPower) {
+        $safetyKeys=@($appliedKeys)+@($rollbackFailures | ForEach-Object {$_.Key})
+        try { ConvertTo-Json -InputObject @{Keys=$safetyKeys;Snapshot=$successfulSnapshot;StartedAt=(Get-Date).ToString('o');Seconds=60} -Depth 10 | Set-Content -LiteralPath $script:SafetyFuseFile -Encoding UTF8 }
+        catch { $failures+=@{Key='SafetyFuse';Name='Automatic undo';Message=('Could not update the pending undo file: '+$_.Exception.Message)} }
+        $script:SafetyFuseSnapshot=$successfulSnapshot;$script:SafetyFuseSeconds=60;$script:SafetyFuseCountdownLabel.Text='Auto-revert in 60 seconds unless you keep this trial.';$script:SafetyFuseStateLabel.Text='Review the change now. Keep it to save this trial, or undo to restore the exact prior values.';$script:SafetyFuseKeepButton.Enabled=$true;$script:SafetyFuseUndoButton.Enabled=$true;$script:SafetyFusePanel.Visible=$true;$script:SafetyFuseTimer.Start()
+      } else {
+        if(Test-Path -LiteralPath $script:SafetyFuseFile) { Remove-Item -LiteralPath $script:SafetyFuseFile -Force -ErrorAction SilentlyContinue }
+        $script:SafetyFuseSnapshot=$null
       }
     }
-    if($Keys -contains 'PowerPlan') { $writeStarted=$true;& powercfg.exe /setactive SCHEME_MIN 2>$null | Out-Null }
-    if($trialSnapshot -and $script:SafetyFuseTimer) {
-      $script:SafetyFuseSnapshot=$trialSnapshot;$script:SafetyFuseSeconds=60;$script:SafetyFuseCountdownLabel.Text='Auto-revert in 60 seconds unless you keep this trial.';$script:SafetyFuseStateLabel.Text='Review the change now. Keep it to save this trial, or undo to restore the exact prior values.';$script:SafetyFuseKeepButton.Enabled=$true;$script:SafetyFuseUndoButton.Enabled=$true;$script:SafetyFusePanel.Visible=$true;$script:SafetyFuseTimer.Start()
-    }
+  }
+  $restartKeys=@('WindowedGameOptimizations','DeliveryOptimization','GameCapture','GameMode','SystemAIModels','VisualEffects','Widgets','PowerPlan','DarkTheme','FileExtensions','HiddenFiles','CenterTaskbar','LongPaths','DisableLockScreen','LogonAcrylic','VerboseLogon','S3Sleep','StartRecommendations','TaskbarSearch','TaskView','MPO')
+  $restartRequired=[bool](@($appliedKeys | Where-Object {$_ -in $restartKeys}).Count -gt 0)
+  if($failures.Count -eq 0) {
     Set-Status 'Selected tweaks applied.'
-    $names=@($script:Items | Where-Object {$Keys -contains $_.Key} | ForEach-Object {$_.Name})
-    $restartRequired=[bool](@($Keys | Where-Object {$_ -in @('WindowedGameOptimizations','DeliveryOptimization','GameCapture','GameMode','SystemAIModels','VisualEffects','Widgets','PowerPlan','DarkTheme','FileExtensions','HiddenFiles','CenterTaskbar','LongPaths','DisableLockScreen','LogonAcrylic','VerboseLogon','S3Sleep','StartRecommendations','TaskbarSearch','TaskView','MPO')}).Count -gt 0)
+    $names=@($script:Items | Where-Object {$appliedKeys -contains $_.Key} | ForEach-Object {$_.Name})
     Add-ChangeHistory 'Apply selected tweaks' 'Completed' $restartRequired ($names -join '; ')
     Show-Notice 'The selected tweaks were applied. Some visual changes may need sign-out or restart to fully appear.'
-  } catch {
-    $applyError=$_
-    if($writeStarted -and $trialSnapshot) { try { Restore-RegistrySnapshot $trialSnapshot;if(Test-Path -LiteralPath $script:SafetyFuseFile){Remove-Item -LiteralPath $script:SafetyFuseFile -Force -ErrorAction SilentlyContinue};$script:SafetyFuseSnapshot=$null } catch { $applyError.Exception.Data['SafetyFuseRollbackError']=$_.Exception.Message } }
-    Set-Status 'An error occurred while applying tweaks.'
-    $failure=$applyError.Exception.Message;if($applyError.Exception.Data['SafetyFuseRollbackError']){$failure+=' Rollback also reported: '+$applyError.Exception.Data['SafetyFuseRollbackError']}
-    Add-ChangeHistory 'Apply selected tweaks' 'Failed' $false $failure
-    Show-Notice $failure 'Tweak error' 'Error'
+  } else {
+    $failureLines=@($failures | ForEach-Object {('{0}: {1}' -f $_.Name,$_.Message)})
+    $failureDetails=$failureLines -join [Environment]::NewLine
+    $rollbackDetails=@($rollbackFailures | ForEach-Object {('{0}: {1}' -f $_.Key,$_.Message)}) -join '; '
+    if($rollbackDetails) { $failureDetails+=([Environment]::NewLine+'Rollback needs attention: '+$rollbackDetails) }
+    if($appliedKeys.Count) {
+      $status=('Applied {0} tweak(s); {1} could not be applied.' -f $appliedKeys.Count,$failures.Count)
+      Set-Status $status
+      $successNames=@($script:Items | Where-Object {$appliedKeys -contains $_.Key} | ForEach-Object {$_.Name})
+      Add-ChangeHistory 'Apply selected tweaks' 'Partial' $restartRequired (($successNames -join '; ')+' | Skipped/failed: '+$failureDetails)
+      Show-Notice ($status+[Environment]::NewLine+[Environment]::NewLine+$failureDetails) 'Some tweaks were skipped' 'Warning'
+    } else {
+      Set-Status 'No selected tweaks were applied. Review the options that were blocked.'
+      Add-ChangeHistory 'Apply selected tweaks' 'Failed' $false $failureDetails
+      Show-Notice ('No selected tweaks were applied.'+[Environment]::NewLine+[Environment]::NewLine+$failureDetails) 'Tweak error' 'Error'
+    }
   }
 }
 function Apply-MpoSetting([string]$Mode,[switch]$SkipPreparation) {
@@ -1347,25 +1649,34 @@ function Apply-MpoSetting([string]$Mode,[switch]$SkipPreparation) {
     if(-not $ApplyMpo) { $script:PendingMpoMode=$Mode;$worker={try{Checkpoint-Computer -Description 'Tweak ybx - Before display change' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop;[pscustomobject]@{Created=$true}}catch{[pscustomobject]@{Created=$false}}};Start-UiBackgroundTask -Name 'mpo-restore-point' -ScriptBlock $worker;Set-Status 'Creating a restore point before the display change...';return }
     if(-not (New-RestorePoint)) {$answer=[System.Windows.Forms.MessageBox]::Show('Windows could not create a restore point. Continue with the saved registry backup only?','Restore point unavailable',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2);if($answer -ne [System.Windows.Forms.DialogResult]::Yes){return}}
   }
+  $attemptSnapshot=$null
   try {
     Save-Backup
-    $dw='HKLM:\SOFTWARE\Microsoft\Windows\Dwm';$gd='HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers'
+    $attemptSnapshot=Get-RegistrySnapshot -Keys @('MPO')
+    $uncaptured=@($attemptSnapshot.Registry | Where-Object {(Test-ObjectHasProperty $_ 'Captured') -and -not $_.Captured})
+    if($uncaptured.Count) { throw ('Could not read the previous MPO values: '+(@($uncaptured | ForEach-Object {('{0}\{1}: {2}' -f $_.Path,$_.Name,$_.CaptureError)}) -join '; ')) }
     if($Mode -eq 'Enabled') {
-      Remove-ItemProperty -Path $dw -Name OverlayTestMode -ErrorAction SilentlyContinue
-      Remove-ItemProperty -Path $gd -Name DisableOverlays -ErrorAction SilentlyContinue
+      foreach($entry in @($attemptSnapshot.Registry)) {
+        $current=Get-RegistryValueState ([string]$entry.Path) ([string]$entry.Name)
+        if($current.Exists) { Remove-RegistryValue ([string]$entry.Path) ([string]$entry.Name) }
+      }
     } elseif($Mode -eq 'Compatibility') {
-      New-Item -Path $dw -Force | Out-Null
-      Set-ItemProperty -Path $dw -Name OverlayTestMode -Type DWord -Value 5
-      Remove-ItemProperty -Path $gd -Name DisableOverlays -ErrorAction SilentlyContinue
+      Set-RegistryValue 'HKLM:\SOFTWARE\Microsoft\Windows\Dwm' 'OverlayTestMode' 5 'DWord'
+      $current=Get-RegistryValueState 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' 'DisableOverlays'
+      if($current.Exists) { Remove-RegistryValue 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' 'DisableOverlays' }
     } else {
-      New-Item -Path $dw -Force | Out-Null;New-Item -Path $gd -Force | Out-Null
-      Set-ItemProperty -Path $dw -Name OverlayTestMode -Type DWord -Value 5
-      Set-ItemProperty -Path $gd -Name DisableOverlays -Type DWord -Value 1
+      Set-RegistryValue 'HKLM:\SOFTWARE\Microsoft\Windows\Dwm' 'OverlayTestMode' 5 'DWord'
+      Set-RegistryValue 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' 'DisableOverlays' 1 'DWord'
     }
     Set-Status ('MPO mode set to '+$Mode+'. Restart Windows to complete the change.')
     Add-ChangeHistory ('MPO display mode: '+$Mode) 'Completed' $true 'Changed Windows display composition settings. Restart Windows to complete the change.'
     Show-Notice 'MPO mode updated. Restart Windows to complete the display change.'
-  } catch { Add-ChangeHistory ('MPO display mode: '+$Mode) 'Failed' $false $_.Exception.Message;Show-Notice $_.Exception.Message 'MPO setting error' 'Error' }
+  } catch {
+    $failure=$_.Exception.Message
+    if($attemptSnapshot) { try { Restore-RegistrySnapshot $attemptSnapshot } catch { $failure+=' Rollback also reported: '+$_.Exception.Message } }
+    Add-ChangeHistory ('MPO display mode: '+$Mode) 'Failed' $false $failure
+    Show-Notice $failure 'MPO setting error' 'Error'
+  }
 }
 function Get-UltimatePlanFile { Join-Path $script:StateDir 'ultimate-performance-guid.txt' }
 function Enable-UltimatePlan([switch]$SkipPreparation) {
@@ -1424,26 +1735,17 @@ function Restore-SavedSettings {
   if(-not $RestoreOnStart -and -not (Confirm-Action 'Restore saved settings' 'Restores the registry values and power plan saved before the first tweak. It does not restore removed apps or deleted temporary files.')) { return }
   if($script:SafetyFuseSnapshot){Stop-SafetyFuse 'Keep'}
   if(-not (Is-Admin)) { Relaunch-Admin '-RestoreOnStart'; return }
-  $data=Get-Content -LiteralPath $script:BackupFile -Raw | ConvertFrom-Json
   try {
-    foreach($entry in $data.Registry) {
-      if($entry.Exists) {
-        New-Item -Path $entry.Path -Force | Out-Null
-        $kind=[Microsoft.Win32.RegistryValueKind]$entry.Kind
-        Set-ItemProperty -Path $entry.Path -Name $entry.Name -Value $entry.Value -Type $kind
-      } elseif(Test-Path -LiteralPath $entry.Path) {
-        Remove-ItemProperty -Path $entry.Path -Name $entry.Name -ErrorAction SilentlyContinue
-      }
-    }
-    if($data.PowerScheme) { & powercfg.exe /setactive $data.PowerScheme | Out-Null }
-    Remove-Item -LiteralPath $script:BackupFile -Force
+    $data=Get-Content -LiteralPath $script:BackupFile -Raw | ConvertFrom-Json -ErrorAction Stop
+    Restore-RegistrySnapshot $data
+    Remove-Item -LiteralPath $script:BackupFile -Force -ErrorAction Stop
     Set-Status 'Saved settings restored.'
     Add-ChangeHistory 'Restore saved settings' 'Completed' $true 'Restored the registry values and power plan saved by Tweak ybx.'
     Show-Notice 'The saved settings were restored.'
   } catch {
-    Set-Status 'Could not restore every saved setting.'
-    Add-ChangeHistory 'Restore saved settings' 'Failed' $false $_.Exception.Message
-    Show-Notice $_.Exception.Message 'Restore error' 'Error'
+    Set-Status 'Could not restore every saved setting. The backup was kept so you can retry.'
+    Add-ChangeHistory 'Restore saved settings' 'Partial' $false $_.Exception.Message
+    Show-Notice ('Some saved settings could not be restored. The backup was kept so you can retry. '+$_.Exception.Message) 'Restore needs review' 'Warning'
   }
 }
 function Scan-TempFolders {
@@ -2645,6 +2947,64 @@ $script:GameGovernorTimer.Add_Tick({
     } else {Update-GameGovernorPressure $script:ActiveGameGovernorSession $cpu $memory}
   }
 })
+$diskShieldTab=New-Tab 'Disk Shield'
+$diskShieldTab.AutoScroll=$true
+$script:DiskShieldTitle=New-Label 'YBX Disk Queue Shield' 22 15 760 34 18
+$script:DiskShieldTitle.Font=New-Object System.Drawing.Font('Segoe UI Semibold',18,[System.Drawing.FontStyle]::Bold)
+$script:DiskShieldTitle.ForeColor=[System.Drawing.Color]::FromArgb(108,178,255)
+$script:DiskShieldIntro=New-Label 'Reduce pressure from apps you choose when Windows reports sustained disk activity, then restore their previous mode automatically.' 22 50 1100 34 10
+$script:DiskShieldIntro.ForeColor=[System.Drawing.Color]::FromArgb(163,180,201)
+$script:DiskShieldStatusCard=New-Object System.Windows.Forms.Panel
+$script:DiskShieldStatusCard.BackColor=[System.Drawing.Color]::FromArgb(31,39,52)
+$script:DiskShieldStatusLabel=New-Label 'Shield is stopped. Refresh the list and select background apps to monitor.' 14 8 900 40 10
+$script:DiskShieldStatusLabel.ForeColor=[System.Drawing.Color]::FromArgb(175,205,236)
+$script:DiskShieldStatusCard.Controls.Add($script:DiskShieldStatusLabel)
+$script:DiskShieldMetricCard=New-Object System.Windows.Forms.Panel
+$script:DiskShieldMetricCard.BackColor=[System.Drawing.Color]::FromArgb(31,39,52)
+$script:DiskShieldMetricLabel=New-Label 'Disk activity has not been measured.' 14 8 900 40 10
+$script:DiskShieldMetricLabel.ForeColor=[System.Drawing.Color]::FromArgb(108,178,255)
+$script:DiskShieldMetricCard.Controls.Add($script:DiskShieldMetricLabel)
+foreach($card in @($script:DiskShieldStatusCard,$script:DiskShieldMetricCard)){$card.Add_Paint({param($sender,$eventArgs)$pen=New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(51,67,88),1);try{$eventArgs.Graphics.DrawRectangle($pen,0,0,($sender.ClientSize.Width-1),($sender.ClientSize.Height-1))}finally{$pen.Dispose()}})}
+$script:DiskShieldAppsGroup=New-Object System.Windows.Forms.GroupBox
+$script:DiskShieldAppsGroup.Text='Choose background apps';$script:DiskShieldAppsGroup.ForeColor=[System.Drawing.Color]::FromArgb(232,240,251);$script:DiskShieldAppsGroup.BackColor=[System.Drawing.Color]::FromArgb(22,26,34)
+$script:DiskShieldRefreshButton=New-Button 'Refresh running apps' 0 0 170
+$script:DiskShieldProcessCountLabel=New-Label 'Only current-session user apps are listed. System and core shell processes are excluded.' 185 5 800 25 9
+$script:DiskShieldProcessCountLabel.ForeColor=[System.Drawing.Color]::FromArgb(163,180,201)
+$script:DiskShieldProcessList=New-Object System.Windows.Forms.ListView
+$script:DiskShieldProcessList.View='Details';$script:DiskShieldProcessList.CheckBoxes=$true;$script:DiskShieldProcessList.FullRowSelect=$true;$script:DiskShieldProcessList.GridLines=$true
+$script:DiskShieldProcessList.BackColor=[System.Drawing.Color]::FromArgb(29,35,46);$script:DiskShieldProcessList.ForeColor=[System.Drawing.Color]::FromArgb(232,236,242)
+[void]$script:DiskShieldProcessList.Columns.Add('App',240);[void]$script:DiskShieldProcessList.Columns.Add('PID',75);[void]$script:DiskShieldProcessList.Columns.Add('Memory',95);[void]$script:DiskShieldProcessList.Columns.Add('Window',420)
+$script:DiskShieldAppsHint=New-Label 'Choose apps that can pause or run more slowly during a busy disk period. Do not select audio, security, or Windows processes.' 0 0 1100 34 9
+$script:DiskShieldAppsHint.ForeColor=[System.Drawing.Color]::FromArgb(163,180,201)
+$script:DiskShieldAppsGroup.Controls.AddRange([System.Windows.Forms.Control[]]@($script:DiskShieldRefreshButton,$script:DiskShieldProcessCountLabel,$script:DiskShieldProcessList,$script:DiskShieldAppsHint))
+$script:DiskShieldStartButton=New-Button 'Start Disk Shield' 0 0 190
+$script:DiskShieldStartButton.BackColor=[System.Drawing.Color]::FromArgb(37,99,170)
+$script:DiskShieldStopButton=New-Button 'Stop & restore' 0 0 170
+$script:DiskShieldStopButton.Enabled=$false
+$script:DiskShieldThresholdHint=New-Label 'The shield waits for disk activity at 80% or higher for 3 samples. It restores selected apps after activity stays at 50% or lower for 4 samples.' 22 0 1100 30 9
+$script:DiskShieldThresholdHint.ForeColor=[System.Drawing.Color]::FromArgb(163,180,201)
+$script:DiskShieldScopeHint=New-Label 'Windows background processing mode lowers CPU, memory, and I/O priority. This can slow selected apps; the tool never closes them. A recovery record is saved before changes and checked again when Tweak ybx next opens.' 22 0 1120 42 9
+$script:DiskShieldScopeHint.ForeColor=[System.Drawing.Color]::FromArgb(163,180,201)
+$diskShieldTab.Controls.AddRange([System.Windows.Forms.Control[]]@($script:DiskShieldTitle,$script:DiskShieldIntro,$script:DiskShieldStatusCard,$script:DiskShieldMetricCard,$script:DiskShieldAppsGroup,$script:DiskShieldStartButton,$script:DiskShieldStopButton,$script:DiskShieldThresholdHint,$script:DiskShieldScopeHint))
+function Update-DiskShieldLayout {
+  if(-not $diskShieldTab -or $diskShieldTab.ClientSize.Width -lt 280){return}
+  $scale=1.0;if($script:AppZoom){$scale=$script:AppZoom/100.0};$margin=[int](22*$scale);$inner=[int](14*$scale);$gap=[int](12*$scale);$available=[Math]::Max(230,$diskShieldTab.ClientSize.Width-2*$margin-18)
+  $script:DiskShieldTitle.Location=New-Object System.Drawing.Point($margin,[int](15*$scale));$script:DiskShieldTitle.Size=New-Object System.Drawing.Size($available,[int](34*$scale))
+  $script:DiskShieldIntro.Bounds=New-Object System.Drawing.Rectangle($margin,[int](50*$scale),$available,[int](36*$scale))
+  $y=[int](92*$scale);$cardHeight=[int](58*$scale);$script:DiskShieldStatusCard.Bounds=New-Object System.Drawing.Rectangle($margin,$y,$available,$cardHeight);$script:DiskShieldStatusLabel.Bounds=New-Object System.Drawing.Rectangle($inner,[int](7*$scale),($available-2*$inner),[int](44*$scale))
+  $y+=$cardHeight+$gap;$metricHeight=[int](50*$scale);$script:DiskShieldMetricCard.Bounds=New-Object System.Drawing.Rectangle($margin,$y,$available,$metricHeight);$script:DiskShieldMetricLabel.Bounds=New-Object System.Drawing.Rectangle($inner,[int](6*$scale),($available-2*$inner),[int](38*$scale))
+  $y+=$metricHeight+$gap;$listHeight=[int](250*$scale);$groupHeight=$listHeight+[int](105*$scale);$script:DiskShieldAppsGroup.Bounds=New-Object System.Drawing.Rectangle($margin,$y,$available,$groupHeight)
+  $refreshWidth=[int](170*$scale);$script:DiskShieldRefreshButton.Bounds=New-Object System.Drawing.Rectangle($inner,[int](22*$scale),$refreshWidth,[int](32*$scale));$script:DiskShieldProcessCountLabel.Bounds=New-Object System.Drawing.Rectangle(($inner+$refreshWidth+$gap),[int](24*$scale),[Math]::Max(80,($available-3*$inner-$refreshWidth-$gap)),[int](28*$scale))
+  $script:DiskShieldProcessList.Bounds=New-Object System.Drawing.Rectangle($inner,[int](62*$scale),($available-2*$inner),$listHeight);$script:DiskShieldAppsHint.Bounds=New-Object System.Drawing.Rectangle($inner,([int](67*$scale)+$listHeight),($available-2*$inner),[int](30*$scale))
+  $y+=$groupHeight+$gap;$buttonY=$y;$buttonHeight=[int](38*$scale);$script:DiskShieldStartButton.Bounds=New-Object System.Drawing.Rectangle($margin,$buttonY,[int](190*$scale),$buttonHeight);$script:DiskShieldStopButton.Bounds=New-Object System.Drawing.Rectangle(($margin+[int](202*$scale)),$buttonY,[int](170*$scale),$buttonHeight)
+  $y+=$buttonHeight+[int](7*$scale);$script:DiskShieldThresholdHint.Bounds=New-Object System.Drawing.Rectangle($margin,$y,$available,[int](32*$scale));$y+=[int](35*$scale);$script:DiskShieldScopeHint.Bounds=New-Object System.Drawing.Rectangle($margin,$y,$available,[int](44*$scale))
+  $script:DiskShieldProcessList.Columns[0].Width=[int](240*$scale);$script:DiskShieldProcessList.Columns[1].Width=[int](75*$scale);$script:DiskShieldProcessList.Columns[2].Width=[int](95*$scale);$script:DiskShieldProcessList.Columns[3].Width=[Math]::Max(120,($available-2*$inner-[int](410*$scale)))
+  $diskShieldTab.AutoScrollMinSize=New-Object System.Drawing.Size(0,($y+[int](55*$scale)))
+}
+$diskShieldTab.Add_SizeChanged({Update-DiskShieldLayout});Update-DiskShieldLayout
+$script:DiskShieldRefreshButton.Add_Click({Refresh-DiskShieldProcessList;Set-Status 'Disk Shield app list refreshed.'})
+$script:DiskShieldStartButton.Add_Click({if(Confirm-Action 'Start Disk Queue Shield' 'Monitors disk activity. If it stays high, Windows background processing mode lowers CPU, memory, and I/O priority for the apps you selected. Selected apps may run more slowly; Stop & restore returns them.') {Start-DiskShieldSession}})
+$script:DiskShieldStopButton.Add_Click({[void](Stop-DiskShieldSession)})
 $performanceTab=New-Tab 'Performance'
 $performanceTab.AutoScroll=$true
 $performanceTab.Controls.Add((New-Label 'Measure a real workload, compare it with your own earlier capture, and find heavy background processes.' 22 16 1050 30 11))
@@ -3242,6 +3602,20 @@ function Start-UiBackgroundTask {
 }
 $script:BackgroundPollTimer=New-Object System.Windows.Forms.Timer
 $script:BackgroundPollTimer.Interval=250
+$script:DiskShieldSampleWorker={
+  try {
+    $row=@(Get-CimInstance -ClassName Win32_PerfFormattedData_PerfDisk_PhysicalDisk -ErrorAction Stop | Where-Object {[string]$_.Name -eq '_Total'} | Select-Object -First 1)
+    if(-not $row.Count){throw 'Windows did not return the total physical-disk activity counter.'}
+    [pscustomobject]@{Available=$true;PercentBusy=[Math]::Max(0,[double]$row[0].PercentDiskTime);QueueLength=[Math]::Max(0,[double]$row[0].AvgDiskQueueLength);LatencyMs=[Math]::Round([Math]::Max(0,[double]$row[0].AvgDisksecPerTransfer)*1000,2);SampledAt=(Get-Date).ToString('o');Error=''}
+  } catch {[pscustomobject]@{Available=$false;PercentBusy=0.0;QueueLength=0.0;LatencyMs=0.0;SampledAt=(Get-Date).ToString('o');Error=$_.Exception.Message}}
+}
+$script:DiskShieldTimer=New-Object System.Windows.Forms.Timer
+$script:DiskShieldTimer.Interval=2500
+$script:DiskShieldTimer.Add_Tick({
+  if(-not $script:DiskShieldSession -or $script:BackgroundJobs.ContainsKey('disk-shield-sample')){return}
+  try {$job=Start-Job -ScriptBlock $script:DiskShieldSampleWorker -ErrorAction Stop;$script:BackgroundJobs['disk-shield-sample']=$job;if(-not $script:BackgroundPollTimer.Enabled){$script:BackgroundPollTimer.Start()}}
+  catch {[void](Stop-DiskShieldSession -Quiet);$script:DiskShieldStatusLabel.Text=('Disk Shield stopped because its background monitor could not start. '+$_.Exception.Message);Set-Status 'Disk Shield monitor could not start; selected app settings were restored.'}
+})
 $script:CatalogRenderTimer=New-Object System.Windows.Forms.Timer
 $script:CatalogRenderTimer.Interval=250
 $script:CatalogRenderTimer.Add_Tick({$script:CatalogRenderTimer.Stop();Render-AppCatalog})
@@ -3262,18 +3636,20 @@ $script:BackgroundPollTimer.Add_Tick({
     Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
     [void]$script:BackgroundJobs.Remove($name)
     if($failure -or -not $output.Count) {
-      Set-ExecutionActivity $name -Complete -Result 'Failed:'
+      if($name -ne 'disk-shield-sample'){Set-ExecutionActivity $name -Complete -Result 'Failed:'}
       if($name -eq 'temp-scan' -and $script:TempScanButton){$script:TempScanButton.Enabled=$true}
       if($name -eq 'performance-capture' -and $script:PerformanceCaptureButton){$script:PerformanceCaptureButton.Enabled=$true;$script:PerformanceTabStatus.Text='Capture failed. Check the status message and try again.'}
       if($name -eq 'performance-conflicts' -and $script:PerformanceConflictButton){$script:PerformanceConflictButton.Enabled=$true;$script:PerformanceTabStatus.Text='Overlay scan failed. Try again.'}
       if($name -eq 'apps'){$script:AppCountLabel.Text='App inventory could not be loaded.'}
       if($name -like 'package-*'){Add-ChangeHistory 'Package operation' 'Failed' $false $failure}
       elseif($name -in @('temp-clean','shader-clean','driver-remove','uninstall')){$actionLabel=switch($name){'temp-clean'{'Clean temporary files'}'shader-clean'{'Clear DirectX shader cache'}'driver-remove'{'Remove NVIDIA driver packages'}'uninstall'{'Uninstall selected apps'}};Add-ChangeHistory $actionLabel 'Failed' $false $failure}
+      if($name -eq 'disk-shield-sample') {[void](Stop-DiskShieldSession -Quiet);$script:DiskShieldStatusLabel.Text=('Disk Shield stopped because disk activity could not be measured. '+$failure);Set-Status 'Disk Shield monitor failed; selected app settings were restored.';continue}
       Set-Status ("Background task '$name' failed. " + $failure)
       continue
     }
-    Set-ExecutionActivity $name -Complete -Result 'Completed:'
+    if($name -ne 'disk-shield-sample'){Set-ExecutionActivity $name -Complete -Result 'Completed:'}
     $payload=$output[-1]
+    if($name -eq 'disk-shield-sample'){Update-DiskShieldPressure $payload;continue}
     switch($name) {
       'apps' { Apply-AppInventory $payload }
       'startup' { Apply-StartupInventory $payload }
@@ -3340,6 +3716,7 @@ $script:BackgroundPollTimer.Add_Tick({
   if($script:BackgroundJobs.Count -eq 0){$script:BackgroundPollTimer.Stop()}
 })
 $script:Form.Add_FormClosed({
+  [void](Stop-DiskShieldSession -Quiet)
   if($script:BackgroundPollTimer){$script:BackgroundPollTimer.Stop();$script:BackgroundPollTimer.Dispose()}
   if($script:SafetyFuseTimer){$script:SafetyFuseTimer.Stop();$script:SafetyFuseTimer.Dispose()}
   if($script:CatalogRenderTimer){$script:CatalogRenderTimer.Stop();$script:CatalogRenderTimer.Dispose()}
@@ -3615,7 +3992,7 @@ foreach($page in $script:TabPages){$page.AutoScroll=$true;if($page -eq $installT
 $script:DarkScrollbarTimer=New-Object System.Windows.Forms.Timer
 $script:DarkScrollbarTimer.Interval=120
 $script:DarkScrollbarTimer.Add_Tick({Sync-DarkScrollbars})
-$script:Form.Add_FormClosed({if($script:GameGovernorTimer){$script:GameGovernorTimer.Stop();$script:GameGovernorTimer.Dispose()};if($script:DarkScrollbarTimer){$script:DarkScrollbarTimer.Stop();$script:DarkScrollbarTimer.Dispose()}})
+$script:Form.Add_FormClosed({if($script:GameGovernorTimer){$script:GameGovernorTimer.Stop();$script:GameGovernorTimer.Dispose()};if($script:DiskShieldTimer){$script:DiskShieldTimer.Stop();$script:DiskShieldTimer.Dispose()};if($script:DarkScrollbarTimer){$script:DarkScrollbarTimer.Stop();$script:DarkScrollbarTimer.Dispose()}})
 
 if($ApplyOnStart) { Apply-Tweaks @($ApplyOnStart -split ','); exit }
 if($ApplyMpo) { Apply-MpoSetting $ApplyMpo; exit }
@@ -3634,5 +4011,5 @@ Refresh-AppList
 Refresh-StartupList
 Update-Dashboard
 Recover-PendingSafetyFuse
-$script:Form.Add_Shown({Restore-PendingGameGovernorSession;$script:GameGovernorTimer.Start()})
+$script:Form.Add_Shown({Restore-PendingGameGovernorSession;Restore-PendingDiskShieldSession;$script:GameGovernorTimer.Start()})
 [void]$script:Form.ShowDialog()

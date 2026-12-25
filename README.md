@@ -31,11 +31,14 @@ Tweak ybx brings common Windows maintenance and game-session tools together in a
 | 🎮 **YBX Game Governor** | Save a profile for a game and manage its selected graphics preference, power plan, priority, and chosen background apps for that session. |
 | 🧭 **Crash Detective** | Review local game-session reports, exit codes when available, CPU and memory peaks, and nearby Windows warnings. |
 | 📊 **Performance Lab** | Capture short CPU and memory samples, compare sessions, and spot busy background processes. |
+| 💽 **YBX Disk Queue Shield** | Watch sustained disk activity and temporarily put only the background apps you select into Windows background processing mode, then restore them when activity eases or you stop the shield. |
 | 🛠️ **Windows tweaks** | Review descriptions, choose a preset or individual settings, and get a 60-second Keep/Undo review after supported changes. |
 | 📦 **Apps and startup** | Search the app catalog, manage supported installed apps, and review current-user startup entries. |
 | 🧹 **Maintenance and recovery** | Review selected cleanup targets and restore settings tracked by the app. |
 
 > **Performance varies by PC.** No setting guarantees higher FPS or fixes every crash. Check each confirmation before applying an action. Some features require Administrator approval; Windows policies, permissions, hardware, or app behavior can limit what applies.
+
+Disk Queue Shield is deliberately limited to apps you select. Windows background processing mode lowers CPU, memory, and I/O priority, so selected apps can run more slowly while the shield is active. Tweak ybx saves a recovery record before applying it and retries restoration when the app next opens.
 
 ## Download and launch
 
@@ -88,7 +91,21 @@ Click any screenshot to open it at full size.
   </tr>
 </table>
 
-## What changed in v1.0.59
+## What changed in v1.0.61
+
+- Added **YBX Disk Queue Shield**, which waits for sustained disk activity before lowering selected background apps and restores their previous processing mode when pressure eases or the session ends.
+- Added a saved recovery record that is checked again when Tweak ybx starts.
+- The shield only lists current-session user apps and explains that Windows background mode also lowers CPU and memory priority.
+
+## What changed in v1.0.60
+
+- A permission-blocked tweak is reported by name without aborting other selected tweaks.
+- Partial writes are rolled back, and saved values that are already correct are skipped during recovery.
+- Power-plan activation failures are reported instead of being shown as successful.
+- Saved settings, gaming/privacy, Brave, and MPO restores now keep retryable backups when Windows blocks a value.
+- Updated the release notes and local History details for partial tweak results.
+
+## Previous changes in v1.0.59
 
 - Added **Crash Detective** game-exit reports with nearby Windows events and CPU/memory summaries.
 - Expanded **Game Governor** with per-game graphics and power preferences, temporary process controls, and recovery when a session ends or the app restarts.

@@ -2,6 +2,28 @@
 
 Updates are listed by app version. This page focuses on user-facing changes.
 
+## v1.0.61
+
+### YBX Disk Queue Shield
+
+- Added a live disk activity, average queue, and response-time view.
+- After disk activity remains at 80% or higher for three samples, Windows background processing mode is applied only to selected current-session apps.
+- Windows background processing mode lowers CPU, memory, and I/O priority; selected apps may run more slowly while active.
+- Selected app modes restore after disk activity remains at 50% or lower for four samples, when the user stops the shield, or when the app closes normally.
+- A recovery record is saved before applying process changes and checked again the next time Tweak ybx opens.
+- System and core shell processes are excluded from the selectable app list.
+
+## v1.0.60
+
+### Tweaks and rollback
+
+- A blocked or unsupported registry setting no longer aborts the rest of a selected tweak batch.
+- If a multi-part tweak fails partway through, its own partial writes are restored before the next tweak runs.
+- Rollback skips values that already match the saved state and continues restoring other values if one is inaccessible.
+- Partial results identify which tweak could not be applied and are recorded in local History.
+- Power-plan changes now report activation failures instead of appearing successful when Windows rejects them.
+- Saved settings, gaming/privacy, Brave, and MPO rollback now use the same per-value restore behavior; backups remain available when a value is still blocked.
+
 ## v1.0.59
 
 ### Game sessions and diagnostics

@@ -21,7 +21,9 @@ function Get-TestFunction([string]$Name) {
 . ([scriptblock]::Create((Get-TestFunction 'Get-PerformanceAssessment')))
 . ([scriptblock]::Create((Get-TestFunction 'Compare-PerformanceCaptures')))
 . ([scriptblock]::Create((Get-TestFunction 'New-PrivatePerformanceSummary')))
-. ([scriptblock]::Create((Get-TestFunction 'Restore-RegistrySnapshot')))
+foreach($name in @('Get-RegistryValueState','Test-RegistryValueEqual','Test-RegistryEntryMatches','Test-ObjectHasProperty','Set-RegistryValue','Remove-RegistryValue','Restore-RegistrySnapshot')) {
+  . ([scriptblock]::Create((Get-TestFunction $name)))
+}
 
 $baseline = [pscustomobject]@{
   Schema=1;Profile='Gaming';CapturedAt='2026-11-29T12:00:00Z';DurationSeconds=15
@@ -56,17 +58,30 @@ if (Compare-PerformanceCaptures $current @($baseline | ForEach-Object {$_.Profil
 }
 Write-Output 'PASS: performance data validation, assessment, and same-profile drift comparison.'
 
-# Verify exact registry restore behavior with command mocks. No Windows values are read or changed.
+# Verify exact registry restore behavior with an in-memory provider. No Windows values are read or changed.
 $script:RestoreCalls = [System.Collections.ArrayList]::new()
-function New-Item { param($Path,[switch]$Force) [void]$script:RestoreCalls.Add("key:$Path") }
-function Set-ItemProperty { param($LiteralPath,$Name,$Value,$Type,$ErrorAction) [void]$script:RestoreCalls.Add("set:$LiteralPath|$Name|$Value|$Type") }
-function Remove-ItemProperty { param($LiteralPath,$Name,$ErrorAction) [void]$script:RestoreCalls.Add("remove:$LiteralPath|$Name") }
-function Test-Path { param($LiteralPath) return $true }
+ $script:FakeRegistry=@{
+  'HKCU:\Software\Test|Present'=@{Exists=$true;Value=1;Kind='DWord'}
+  'HKCU:\Software\Test|WasAbsent'=@{Exists=$true;Value=2;Kind='DWord'}
+ }
+function Get-RegistryValueState([string]$Path,[string]$Name) {
+  $identity=('{0}|{1}' -f $Path,$Name)
+  if($script:FakeRegistry.ContainsKey($identity)){return $script:FakeRegistry[$identity]}
+  return @{Exists=$false;Value=$null;Kind=$null}
+}
+function Set-RegistryValue([string]$Path,[string]$Name,$Value,[string]$Kind) {
+  [void]$script:RestoreCalls.Add("set:$Path|$Name|$Value|$Kind")
+  $script:FakeRegistry[('{0}|{1}' -f $Path,$Name)]=@{Exists=$true;Value=$Value;Kind=$Kind}
+}
+function Remove-RegistryValue([string]$Path,[string]$Name) {
+  [void]$script:RestoreCalls.Add("remove:$Path|$Name")
+  [void]$script:FakeRegistry.Remove(('{0}|{1}' -f $Path,$Name))
+}
 Restore-RegistrySnapshot @{Registry=@(
   @{Path='HKCU:\Software\Test';Name='Present';Exists=$true;Value=4;Kind='DWord'}
   @{Path='HKCU:\Software\Test';Name='WasAbsent';Exists=$false;Value=$null;Kind=$null}
 );PowerScheme=$null}
-if ($script:RestoreCalls.Count -ne 3 -or $script:RestoreCalls[1] -notmatch '^set:' -or $script:RestoreCalls[2] -notmatch '^remove:') {
+if ($script:RestoreCalls.Count -ne 2 -or $script:RestoreCalls[0] -notmatch '^set:' -or $script:RestoreCalls[1] -notmatch '^remove:') {
   throw "Registry restore mock received unexpected calls: $($script:RestoreCalls -join ', ')"
 }
 Write-Output 'PASS: safety snapshot restores present values and removes values originally absent.'
